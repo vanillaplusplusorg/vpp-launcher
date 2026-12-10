@@ -107,7 +107,7 @@
       <section class="page home on" data-page="home">
         <div class="hero">
           <div class="caps st" style="--i:1">Рад видеть, <span data-nick-upper></span></div>
-          <h1 class="st" style="--i:2">Всё готово -<br>запускаем Minecraft?</h1>
+          <h1 class="st" style="--i:2">Minecraft</h1>
           <p class="body st" style="--i:3"><span data-stack>Minecraft 26.2</span> · <span data-mods-text>0 модов</span><span id="packLine" hidden></span></p>
 
           <div class="play-row st" style="--i:4">
@@ -141,9 +141,9 @@
           </div>
           <div class="card glass st" style="--i:4">
             <div class="card-head"><svg class="ic"><use href="#i-server"/></svg><span>Быстрый вход</span><em>сразу на сервер</em>
-              <button class="icon-btn tiny" id="serverAddOpen" title="Добавить сервер"><svg><use href="#i-plus"/></svg></button></div>
-            <div class="server-form" id="serverForm">
-              <label class="well"><input id="serverAddress" placeholder="Адрес, например mc.funtime.su" spellcheck="false" autocomplete="off"></label>
+              <button class="icon-btn tiny" id="serverAddOpen" aria-controls="serverForm" aria-expanded="false" title="Добавить сервер"><svg><use href="#i-plus"/></svg></button></div>
+            <div class="server-form" id="serverForm" inert>
+              <label class="well"><input id="serverAddress" aria-label="Адрес сервера" placeholder="Адрес, например mc.funtime.su" spellcheck="false" autocomplete="off"></label>
               <button class="btn wash small" id="serverAdd">Добавить</button>
             </div>
             <div class="servers" id="servers"></div>
@@ -286,7 +286,7 @@
             <div class="add-row st" style="--i:3">
               <label class="well nick">
                 <span class="face" id="previewFace" style="--s:20px"></span>
-                <input id="nickInput" placeholder="Ник для нового аккаунта" maxlength="16" autocomplete="off" spellcheck="false">
+                <input id="nickInput" aria-label="Ник для нового аккаунта" aria-describedby="nickHint" placeholder="Ник для нового аккаунта" maxlength="16" autocomplete="off" spellcheck="false">
               </label>
               <button class="btn wash" id="nickRandom"><svg class="ic"><use href="#i-dice"/></svg>Случайный</button>
               <button class="btn wash" id="nickAdd"><svg class="ic"><use href="#i-plus"/></svg>Добавить</button>
@@ -533,28 +533,24 @@
       </div>
     </div>
 
-    <div class="ask" id="ask" hidden>
-      <div class="ask-card glass">
-        <div class="card-head"><svg class="ic"><use href="#i-send"/></svg><span>Помогать улучшать Vanilla++?</span></div>
-        <p class="ask-text">Мы соберём немного анонимной статистики: ваша система, процессор, память, видеокарта, версии игры и сколько длились игровые сессии. IP-адреса, ники и содержимое папок мы не собираем и не читаем.</p>
-        <div class="ask-actions">
-          <button class="btn wash" id="askNo">Не отправлять</button>
-          <button class="btn primary" id="askYes">Отправлять статистику</button>
-        </div>
+    <dialog class="ask glass" id="ask" aria-labelledby="askTitle" aria-describedby="askText">
+      <div class="card-head"><svg class="ic"><use href="#i-send"/></svg><span id="askTitle">Помогать улучшать Vanilla++?</span></div>
+      <p class="ask-text" id="askText">Мы соберём немного анонимной статистики: ваша система, процессор, память, видеокарта, версии игры и сколько длились игровые сессии. IP-адреса, ники и содержимое папок мы не собираем и не читаем.</p>
+      <div class="ask-actions">
+        <button class="btn wash" id="askNo" autofocus>Не отправлять</button>
+        <button class="btn primary" id="askYes">Отправлять статистику</button>
       </div>
-    </div>
+    </dialog>
 
-    <div class="ask" id="welcome" hidden>
-      <div class="ask-card glass">
-        <div class="card-head"><svg class="ic"><use href="#i-puzzle"/></svg><span>Добро пожаловать в Vanilla++!</span></div>
-        <p class="ask-text" id="welcomeText">Если раньше играли в другом лаунчере, моды, ресурспаки, шейдеры и настройки можно перенести сюда за пару кликов. Ваши старые файлы останутся на месте.</p>
-        <div class="welcome-sources" id="welcomeSources" hidden></div>
-        <div class="ask-actions">
-          <button class="btn wash" id="welcomeLater">Позже</button>
-          <button class="btn primary" id="welcomeImport">Перенести моды</button>
-        </div>
+    <dialog class="ask glass" id="welcome" aria-labelledby="welcomeTitle" aria-describedby="welcomeText">
+      <div class="card-head"><svg class="ic"><use href="#i-puzzle"/></svg><span id="welcomeTitle">Добро пожаловать в Vanilla++!</span></div>
+      <p class="ask-text" id="welcomeText">Если раньше играли в другом лаунчере, моды, ресурспаки, шейдеры и настройки можно перенести сюда за пару кликов. Ваши старые файлы останутся на месте.</p>
+      <div class="welcome-sources" id="welcomeSources" hidden></div>
+      <div class="ask-actions">
+        <button class="btn wash" id="welcomeLater" autofocus>Позже</button>
+        <button class="btn primary" id="welcomeImport">Перенести моды</button>
       </div>
-    </div>
+    </dialog>
 
     <div class="toast" id="toast"><span class="chip-ic"><svg><use href="#i-check"/></svg></span><span class="toast-text"></span></div>
     <dialog class="import-dialog" id="importDialog" aria-labelledby="importTitle">

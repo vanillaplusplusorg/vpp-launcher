@@ -55,7 +55,16 @@
     return `rgb(${rgb.map(c => Math.round(c + (target - c) * Math.abs(shade))).join(', ')})`;
   }
 
-  const colors = { rgbToHsl, hslToRgb, accentText, petalShade };
+  function buttonText(rgb) {
+    const [r, g, b] = rgb.map(value => {
+      const channel = value / 255;
+      return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    });
+    const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    return luminance + 0.05 >= Math.sqrt(0.05 * 1.05) ? '#000000' : '#ffffff';
+  }
+
+  const colors = { rgbToHsl, hslToRgb, accentText, petalShade, buttonText };
   if (typeof module !== 'undefined' && module.exports) module.exports = colors;
   else window.launcherColors = colors;
 })();

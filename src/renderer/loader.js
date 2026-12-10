@@ -3,7 +3,7 @@
   'use strict';
 
   const api = window.vanilla;
-  const { rgbToHsl, hslToRgb, accentText, petalShade } = window.launcherColors;
+  const { rgbToHsl, hslToRgb, accentText, petalShade, buttonText } = window.launcherColors;
   const $ = (s, root = document) => root.querySelector(s);
   const $$ = (s, root = document) => [...root.querySelectorAll(s)];
   const win = $('#win');
@@ -123,6 +123,7 @@
   // ------------------------------------------------------------------ state
 
   let boot = null;
+  let returnToPlay = false;
   const state = {
     page: 'home',
     nick: '',
@@ -424,6 +425,7 @@
     if (page === 'profile') page = 'accounts';
     if (page === state.page && !focus) return;
     if (state.page === 'logs' && page !== 'logs') api.logs.stop();
+    if (state.page === 'accounts' && page !== 'accounts') returnToPlay = false;
     closePreview();
     state.page = page;
     $$('.nav-list .nav').forEach(b => b.classList.toggle('on', b.dataset.page === page));
@@ -1529,6 +1531,7 @@
   }
 
   function setCurrent(id, { pop = true } = {}) {
+    const hadAccount = !!state.nick;
     const acc = state.accounts.find(a => a.id === id) || null;
     state.accountId = acc?.id || '';
     state.nick = acc?.name || '';
@@ -1549,6 +1552,7 @@
     const uuid = acc?.uuid || (state.nick ? uuidString(state.nick) : '');
     $('#uuidShort').textContent = uuid ? uuid.slice(0, 8) + '…' : 'UUID';
     $('#copyUuid').dataset.uuid = uuid;
+    $('#copyUuid').hidden = !uuid;
     if (pop && acc) {
       const badge = $('#currentBadge');
       badge.classList.remove('pop');
@@ -1558,6 +1562,14 @@
         { duration: 900, easing: 'ease-out' });
     }
     renderAccounts();
+    if (phase === 'idle') {
+      showIdleAction();
+      if (hadAccount !== !!acc) idleLine();
+    }
+    if (acc && returnToPlay && state.page === 'accounts') {
+      show('home');
+      play.focus();
+    }
   }
 
   // Tokens never leave main; this list contains only public profile fields.
@@ -2129,12 +2141,6 @@
     save({ accent: rgb, theme: null });
   }
 
-  function computeBtnTextColor(rgb, isLight = (currentThemeMode === 'light')) {
-    if (!isLight) return '#ffffff';
-    const lum = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
-    return lum > 140 ? '#0e1411' : '#ffffff';
-  }
-
   let accentNow = [244, 168, 190], smokeNow = [22, 12, 16], accentAnim;
   function setAccent(to, instant) {
     const fromAccent = accentNow.slice();
@@ -2149,7 +2155,7 @@
       document.documentElement.style.setProperty('--accent', accentNow.join(' '));
       document.documentElement.style.setProperty('--smoke', smokeNow.join(' '));
       document.documentElement.style.setProperty('--accent-text', accentText(accentNow, currentThemeMode === 'light'));
-      document.documentElement.style.setProperty('--accent-btn-text', computeBtnTextColor(accentNow));
+      document.documentElement.style.setProperty('--accent-btn-text', buttonText(accentNow));
       if (t < 1) accentAnim = requestAnimationFrame(step);
     })(start);
   }
@@ -2448,12 +2454,14 @@
         : info.error ? '<span class="ping off">-</span>'
         : `<span class="ping" style="color:${pingColor(info.latency ?? 999)}">${info.latency ?? '?'} мс</span>`;
       return `
-      <div class="server" role="button" tabindex="0" data-server="${i}" title="Запустить и зайти на ${esc(s.address)}">
-        ${serverIcon(s)}
-        <span class="srv-text"><b>${esc(s.name || s.address)}</b><small>${esc(s.address)} · ${esc(serverLine(s))}</small></span>
-        ${ping}
-        <span class="srv-go">${icon('play')}</span>
-        <button class="srv-remove" data-server-remove="${i}" title="Убрать из списка">${icon('close')}</button>
+      <div class="server">
+        <button type="button" class="srv-launch" data-server="${i}" title="Запустить и зайти на ${esc(s.address)}">
+          ${serverIcon(s)}
+          <span class="srv-text"><b>${esc(s.name || s.address)}</b><small>${esc(s.address)} · ${esc(serverLine(s))}</small></span>
+          ${ping}
+          <span class="srv-go">${icon('play')}</span>
+        </button>
+        <button type="button" class="srv-remove" data-server-remove="${i}" aria-label="Убрать ${esc(s.name || s.address)} из списка" title="Убрать из списка">${icon('close')}</button>
       </div>`;
     }).join('');
   }
@@ -2468,7 +2476,11 @@
         pings[s.address] = { error: e.message };
       }
     }));
-    if (round === pingRound) renderServers();
+    if (round !== pingRound) return;
+    const focused = $('#servers :focus')?.dataset;
+    renderServers();
+    if (focused?.server != null) $(`[data-server="${focused.server}"]`)?.focus({ preventScroll: true });
+    if (focused?.serverRemove != null) $(`[data-server-remove="${focused.serverRemove}"]`)?.focus({ preventScroll: true });
   }
   setInterval(() => { if (state.page === 'home' && !document.hidden && phase === 'idle') pingServers(); }, 30000);
 
@@ -2480,6 +2492,7 @@
       const [gone] = list.splice(+remove.dataset.serverRemove, 1);
       save({ servers: list }, true);
       renderServers();
+      ($(`[data-server="${Math.min(+remove.dataset.serverRemove, list.length - 1)}"]`) || $('#serverAddOpen')).focus();
       toast('trash', `${gone.name || gone.address} убран из быстрого входа`);
       return;
     }
@@ -2487,11 +2500,16 @@
     if (b) launch(servers()[+b.dataset.server]);
   });
 
-  $('#serverAddOpen').addEventListener('click', () => {
-    const form = $('#serverForm');
-    form.classList.toggle('on');
-    if (form.classList.contains('on')) setTimeout(() => $('#serverAddress').focus(), 150);
-  });
+  const serverForm = $('#serverForm');
+  const serverAddOpen = $('#serverAddOpen');
+  function toggleServerForm(open) {
+    serverForm.inert = !open;
+    serverForm.classList.toggle('on', open);
+    serverAddOpen.setAttribute('aria-expanded', String(open));
+    if (open) $('#serverAddress').focus();
+    else serverAddOpen.focus();
+  }
+  serverAddOpen.addEventListener('click', () => toggleServerForm(serverForm.inert));
   function addServer() {
     const address = $('#serverAddress').value.trim();
     if (!/^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(address)) {
@@ -2505,14 +2523,14 @@
       save({ servers: list }, true);
     }
     $('#serverAddress').value = '';
-    $('#serverForm').classList.remove('on');
+    toggleServerForm(false);
     renderServers();
     pingServers();
   }
   $('#serverAdd').addEventListener('click', addServer);
   $('#serverAddress').addEventListener('keydown', e => {
     if (e.key === 'Enter') addServer();
-    if (e.key === 'Escape') $('#serverForm').classList.remove('on');
+    if (e.key === 'Escape') toggleServerForm(false);
   });
 
   // ------------------------------------------------------------------ launch
@@ -2536,9 +2554,18 @@
   }
 
   function idleLine() {
+    if (!state.nick) {
+      setLine('<span>Офлайн, Ely.by или Microsoft</span>');
+      return;
+    }
     const lastLaunch = state.settings.lastLaunch;
     if (lastLaunch?.at) setLine(`<span>Последний запуск - ${when(lastLaunch.at)}${lastLaunch.server ? ` · ${esc(lastLaunch.server)}` : ''}</span>`);
-    else setLine(`<span>Первый запуск скачает Minecraft ${esc(boot.config.minecraft)} и Java - это пара минут</span>`);
+    else setLine(`<span>При первом запуске лаунчер загрузит Minecraft ${esc(boot.config.minecraft)} и нужные файлы</span>`);
+  }
+
+  function showIdleAction() {
+    playLabel.textContent = state.nick ? 'Играть' : 'Добавить аккаунт';
+    playIcon.setAttribute('href', state.nick ? '#i-play' : '#i-user');
   }
 
   function launch(server) {
@@ -2560,9 +2587,10 @@
       return;
     }
     if (!state.nick) {
+      returnToPlay = true;
       show('accounts');
       status('accounts', 'warn', 'Сначала добавьте аккаунт, под которым будете играть', 'warn');
-      setTimeout(() => nickInput.focus(), 300);
+      setTimeout(() => { if (state.page === 'accounts') nickInput.focus(); }, 300);
       return;
     }
     if (state.page !== 'home') show('home');
@@ -2647,8 +2675,7 @@
     play.classList.remove('busy', 'running');
     playFill.style.width = '0';
     playPct.textContent = '';
-    playLabel.textContent = 'Играть';
-    playIcon.setAttribute('href', '#i-play');
+    showIdleAction();
     if (s.error) {
       const crash = s.crash ? `<button class="line-btn" data-open-file="${esc(s.crash)}">${icon('file')}Отчёт</button>` : '';
       setLine(`<span class="chip-ic bad">${icon('warn')}</span><span class="ellipsis" title="${esc(s.tail || s.error)}">${esc(s.error)}</span>${crash}<button class="line-btn" data-open-log>${icon('log')}Лог</button>`, 'error');
@@ -2686,19 +2713,19 @@
 
   function askAnalytics(then) {
     const el = $('#ask');
-    el.hidden = false;
-    requestAnimationFrame(() => el.classList.add('on'));
     $('#askYes').onclick = () => answer(true);
     $('#askNo').onclick = () => answer(false);
+    el.oncancel = e => { e.preventDefault(); answer(false); };
+    el.showModal();
     async function answer(on) {
-      el.classList.remove('on');
-      setTimeout(() => { el.hidden = true; }, 320);
+      if (!el.open) return;
+      el.close();
       try {
         state.settings = await api.analytics.answer(on);
       } catch { state.settings.analytics = on; }
       setSwitch('analytics', on);
       toast(on ? 'send' : 'minus', on ? 'Спасибо! Статистика будет отправляться' : 'Статистика не отправляется', on ? 'good' : '');
-      if (then) setTimeout(then, 360);
+      then?.();
     }
   }
 
@@ -2898,15 +2925,15 @@
     if (launchers.length) {
       $('#welcomeText').textContent = 'Нашли Minecraft в других лаунчерах. Моды, ресурспаки, шейдеры и настройки можно перенести сюда за пару кликов, старые файлы останутся на месте.';
     }
-    el.hidden = false;
-    requestAnimationFrame(() => el.classList.add('on'));
     const close = () => {
-      el.classList.remove('on');
-      setTimeout(() => { el.hidden = true; }, 320);
+      el.close();
+      if (state.page === 'home') play.focus();
       save({ importOfferDismissed: true }, true);
     };
     $('#welcomeLater').onclick = close;
     $('#welcomeImport').onclick = () => { close(); openImport(); };
+    el.oncancel = e => { e.preventDefault(); close(); };
+    el.showModal();
   }
 
   $$('[data-import-open]').forEach(button => button.addEventListener('click', openImport));
