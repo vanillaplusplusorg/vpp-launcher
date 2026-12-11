@@ -126,7 +126,7 @@ async function writeUninstaller(target, exe) {
   regAdd('EstimatedSize', 'REG_DWORD', sizeKb);
   regAdd('NoModify', 'REG_DWORD', 1);
   regAdd('NoRepair', 'REG_DWORD', 1);
-  regAdd('URLInfoAbout', 'REG_SZ', 'https://github.com/pashtetusss777/vpp-launcher');
+  regAdd('URLInfoAbout', 'REG_SZ', 'https://github.com/vanillaplusplusorg/vpp-launcher');
 
   return uninstaller;
 }

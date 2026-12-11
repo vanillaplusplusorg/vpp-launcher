@@ -1,5 +1,5 @@
 {
-  "minecraft": "26.2",
+  "minecraft": "26.3",
   "fabricLoader": "0.20.1",
   "fabricApi": {
     "26.2": "0.161.0+26.2",
@@ -11,7 +11,7 @@
     "comment": "Slug или id модпака на Modrinth. Пусто = автообновление сборки выключено."
   },
   "updates": {
-    "github": "pashtetusss777/vpp-launcher"
+    "github": "vanillaplusplusorg/vpp-launcher"
   },
   "analytics": {
     "supabase": "https://hsqoivrzwuqevdwtllit.supabase.co",

@@ -6,10 +6,10 @@
   Лаунчер Minecraft для сервера **mc.vanillaplus.plus**. Ставит игру, Java и моды,
   следит за обновлениями, запускается в пару кликов.
 
-  [![Release](https://img.shields.io/github/v/release/pashtetusss777/vpp-launcher)](https://github.com/pashtetusss777/vpp-launcher/releases/latest)
-  [![Downloads](https://img.shields.io/github/downloads/pashtetusss777/vpp-launcher/total)](https://github.com/pashtetusss777/vpp-launcher/releases)
-  [![CI](https://img.shields.io/github/actions/workflow/status/pashtetusss777/vpp-launcher/release.yml?label=CI)](https://github.com/pashtetusss777/vpp-launcher/actions/workflows/release.yml)
-  [![License](https://img.shields.io/github/license/pashtetusss777/vpp-launcher)](LICENSE)
+  [![Release](https://img.shields.io/github/v/release/vanillaplusplusorg/vpp-launcher)](https://github.com/vanillaplusplusorg/vpp-launcher/releases/latest)
+  [![Downloads](https://img.shields.io/github/downloads/vanillaplusplusorg/vpp-launcher/total)](https://github.com/vanillaplusplusorg/vpp-launcher/releases)
+  [![CI](https://img.shields.io/github/actions/workflow/status/vanillaplusplusorg/vpp-launcher/release.yml?label=CI)](https://github.com/vanillaplusplusorg/vpp-launcher/actions/workflows/release.yml)
+  [![License](https://img.shields.io/github/license/vanillaplusplusorg/vpp-launcher)](LICENSE)
 
   **Windows · macOS · Linux** · Electron · Fabric
 
@@ -40,7 +40,7 @@
 
 ## Установка
 
-Заберите файл из [последнего релиза](https://github.com/pashtetusss777/vpp-launcher/releases/latest):
+Заберите файл из [последнего релиза](https://github.com/vanillaplusplusorg/vpp-launcher/releases/latest):
 
 | Платформа | Файл |
 |---|---|

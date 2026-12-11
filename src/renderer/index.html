@@ -85,6 +85,7 @@
         <button class="nav" data-page="mods"><svg class="ic"><use href="#i-puzzle"/></svg><span>Моды</span><em class="count" id="navMods" title="Включено">0</em></button>
         <button class="nav" data-page="packs"><svg class="ic"><use href="#i-layers"/></svg><span>Ресурспаки</span><em class="count" id="navPacks" title="Включено">0</em></button>
         <button class="nav" data-page="shaders"><svg class="ic"><use href="#i-sun"/></svg><span>Шейдеры</span><em class="count" id="navShaders" title="Включено">0</em></button>
+        <button class="nav" data-page="screenshots"><svg class="ic"><use href="#i-image"/></svg><span>Скриншоты</span></button>
         <button class="nav" data-page="accounts"><svg class="ic"><use href="#i-user"/></svg><span>Аккаунты</span></button>
         <button class="nav" data-page="settings"><svg class="ic"><use href="#i-tune"/></svg><span>Настройки</span></button>
         <button class="nav" data-page="logs"><svg class="ic"><use href="#i-log"/></svg><span>Логи</span></button>
@@ -108,7 +109,7 @@
         <div class="hero">
           <div class="caps st" style="--i:1">Рад видеть, <span data-nick-upper></span></div>
           <h1 class="st" style="--i:2">Minecraft</h1>
-          <p class="body st" style="--i:3"><span data-stack>Minecraft 26.2</span> · <span data-mods-text>0 модов</span><span id="packLine" hidden></span></p>
+          <p class="body st" style="--i:3"><span data-stack>Minecraft 26.3</span> · <span data-mods-text>0 модов</span><span id="packLine" hidden></span></p>
 
           <div class="play-row st" style="--i:4">
             <button class="btn primary play" id="play">
@@ -317,6 +318,20 @@
           <div id="accList"></div>
         </div>
         <div class="status" data-status></div>
+      </section>
+
+      <!-- ============================================================ screenshots -->
+      <section class="page pane glass" data-page="screenshots">
+        <header class="pane-head">
+          <svg class="ic"><use href="#i-image"/></svg><span>Скриншоты</span>
+          <button type="button" class="btn wash small head-action" id="screenshotsRefresh"><svg class="ic"><use href="#i-undo"/></svg>Обновить</button>
+          <button type="button" class="btn wash small" data-act="folder-screenshots"><svg class="ic"><use href="#i-folder"/></svg>Папка</button>
+        </header>
+        <div class="hint"><svg class="ic"><use href="#i-image"/></svg>Нажмите на снимок для просмотра или перетащите его в чат или папку</div>
+        <div class="scroll">
+          <p class="screenshot-message" id="screenshotsMessage" role="status"></p>
+          <div class="screenshot-grid" id="screenshotsGrid"></div>
+        </div>
       </section>
 
       <!-- ============================================================ logs -->
@@ -529,7 +544,7 @@
       <div class="drop-card">
         <div class="drop-icon"><svg><use href="#i-plus"/></svg></div>
         <div class="drop-title" id="dropTitle">Отпустите, чтобы добавить мод</div>
-        <div class="drop-sub" id="dropSub">Файлы .jar для Fabric · Minecraft 26.2</div>
+        <div class="drop-sub" id="dropSub">Файлы .jar для Fabric · Minecraft 26.3</div>
       </div>
     </div>
 
@@ -553,6 +568,15 @@
     </dialog>
 
     <div class="toast" id="toast"><span class="chip-ic"><svg><use href="#i-check"/></svg></span><span class="toast-text"></span></div>
+    <dialog class="screenshot-preview" id="screenshotPreview" aria-labelledby="screenshotTitle">
+      <header class="pane-head">
+        <span id="screenshotTitle"></span>
+        <button type="button" class="btn wash small head-action" id="screenshotCopy"><svg class="ic"><use href="#i-copy"/></svg>Копировать</button>
+        <button type="button" class="icon-btn" id="screenshotClose" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+      </header>
+      <img id="screenshotImage" alt="">
+      <p class="screenshot-message" id="screenshotStatus" role="status"></p>
+    </dialog>
     <dialog class="import-dialog" id="importDialog" aria-labelledby="importTitle">
       <header class="import-head">
         <span class="row-icon"><svg class="ic"><use href="#i-copy"/></svg></span>

@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, shell, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, clipboard, nativeImage } = require('electron');
 const { spawn } = require('child_process');
 const { randomUUID } = require('crypto');
 const fs = require('fs');
@@ -25,6 +25,7 @@ const analytics = require('./analytics');
 const gpupref = require('./gpupref');
 const { exists, readTail } = require('./util');
 const { MAX_LOG_BYTES, flattenLog4j, takeLogLines } = require('./logs');
+const screenshots = require('./screenshots');
 
 const APP_ROOT = path.join(__dirname, '..', '..');
 const config = JSON.parse(fs.readFileSync(path.join(APP_ROOT, 'launcher.config.json'), 'utf8'));
@@ -817,6 +818,16 @@ function registerIpc() {
   handle('game:stop', stopGame);
   handle('open:path', which => openPath(which));
   handle('open:log', openLog);
+  handle('screenshots:list', () => screenshots.list(gameRoot()));
+  handle('screenshots:copy', name => {
+    const image = nativeImage.createFromPath(screenshots.filePath(gameRoot(), name));
+    if (image.isEmpty()) throw new Error('Не удалось прочитать скриншот');
+    clipboard.writeImage(image);
+  });
+  const dragIcon = nativeImage.createFromPath(path.join(APP_ROOT, 'build', 'icon.png')).resize({ width: 40 });
+  handle('screenshots:drag', name => {
+    win.webContents.startDrag({ file: screenshots.filePath(gameRoot(), name), icon: dragIcon });
+  });
   handle('logs:read', id => readLog(id));
   handle('logs:follow', id => followLog(id));
   handle('logs:stop', () => { stopLogFollow(); return true; });

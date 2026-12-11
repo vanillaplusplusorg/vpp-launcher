@@ -68,6 +68,11 @@ contextBridge.exposeInMainWorld('vanilla', {
     log: () => call('open:log'),
     file: file => call('open:file', file),
   },
+  screenshots: {
+    list: () => call('screenshots:list'),
+    copy: name => call('screenshots:copy', name),
+    drag: name => call('screenshots:drag', name),
+  },
   logs: {
     read: id => call('logs:read', id),
     follow: id => call('logs:follow', id),

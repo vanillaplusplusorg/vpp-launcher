@@ -443,6 +443,7 @@
     if (page === 'home') pingServers();
     if (page === 'settings') readMemory();
     if (page === 'logs') loadLogs();
+    if (page === 'screenshots') loadScreenshots();
     if (focus === 'ram') setTimeout(() => {
       $('#ramBlock').animate([{ background: 'rgb(var(--accent) / .14)' }, { background: 'transparent' }],
         { duration: 1100, easing: 'ease-out', delay: 250 });
@@ -467,6 +468,11 @@
         case 'folder-packs': await api.open.path('resourcepacks'); break;
         case 'folder-shaders': await api.open.path('shaderpacks'); break;
         case 'folder-logs': await api.open.path('logs'); break;
+        case 'folder-screenshots': {
+          const error = await api.open.path('screenshots');
+          if (error) throw new Error(error);
+          break;
+        }
         case 'min': await api.window.minimize(); break;
         case 'close': await api.window.close(); break;
       }
@@ -800,6 +806,7 @@
   addEventListener('dragenter', e => {
     if (!hasFiles(e)) return;
     e.preventDefault();
+    if (state.page === 'screenshots') return;
     if (dragDepth++ === 0) {
       const items = [...e.dataTransfer.items];
       const pictures = items.length > 0 && items.every(i => i.kind === 'file' && isImage(i));
@@ -821,6 +828,7 @@
     e.preventDefault();
     dragDepth = 0;
     drop.classList.remove('on');
+    if (state.page === 'screenshots') return;
     const files = [...e.dataTransfer.files];
     const pictures = files.filter(isImage), rest = files.filter(f => !isImage(f));
     if (pictures.length) loadBackground(api.pathOf(pictures[0]));
@@ -843,6 +851,100 @@
         setTimeout(() => addLocal(page, zips.map(f => api.pathOf(f)).filter(Boolean)), 250);
       }
     }
+  });
+
+  // ------------------------------------------------------------------ screenshots
+
+  const screenshotsGrid = $('#screenshotsGrid');
+  const screenshotsMessage = $('#screenshotsMessage');
+  const screenshotsRefresh = $('#screenshotsRefresh');
+  const screenshotPreview = $('#screenshotPreview');
+  const screenshotImage = $('#screenshotImage');
+  const screenshotStatus = $('#screenshotStatus');
+
+  async function copyScreenshot(name) {
+    try {
+      await api.screenshots.copy(name);
+      if (screenshotPreview.open) screenshotStatus.textContent = 'Скриншот скопирован';
+      else toast('copy', 'Скриншот скопирован', 'good');
+    } catch (e) {
+      if (screenshotPreview.open) screenshotStatus.textContent = e.message;
+      else toast('warn', e.message, 'warn');
+    }
+  }
+
+  async function loadScreenshots() {
+    if (screenshotsRefresh.disabled) return;
+    screenshotsRefresh.disabled = true;
+    screenshotsMessage.textContent = 'Загружаем скриншоты…';
+    try {
+      const shots = await api.screenshots.list();
+      const cards = shots.map(({ name, url }) => {
+        const card = document.createElement('article');
+        card.className = 'screenshot-card';
+
+        const preview = document.createElement('button');
+        preview.type = 'button';
+        preview.className = 'screenshot-thumb';
+        preview.draggable = true;
+        preview.dataset.screenshot = name;
+        preview.setAttribute('aria-label', `Открыть ${name}`);
+        const image = document.createElement('img');
+        image.loading = 'lazy';
+        image.decoding = 'async';
+        image.draggable = false;
+        image.alt = '';
+        image.src = url;
+        preview.append(image);
+        preview.addEventListener('click', () => {
+          $('#screenshotTitle').textContent = name;
+          screenshotStatus.textContent = '';
+          screenshotImage.dataset.screenshot = name;
+          screenshotImage.src = url;
+          screenshotPreview.showModal();
+        });
+
+        const footer = document.createElement('div');
+        footer.className = 'screenshot-caption';
+        const title = document.createElement('span');
+        title.textContent = name;
+        title.title = name;
+        const copy = document.createElement('button');
+        copy.type = 'button';
+        copy.className = 'icon-btn';
+        copy.title = 'Копировать изображение';
+        copy.setAttribute('aria-label', `Копировать ${name}`);
+        copy.innerHTML = icon('copy');
+        copy.addEventListener('click', () => copyScreenshot(name));
+        footer.append(title, copy);
+        card.append(preview, footer);
+        return card;
+      });
+      screenshotsGrid.replaceChildren(...cards);
+      screenshotsMessage.textContent = shots.length ? '' : 'Скриншотов пока нет. Нажмите F2 в Minecraft, чтобы сделать снимок.';
+    } catch (e) {
+      screenshotsGrid.replaceChildren();
+      screenshotsMessage.textContent = e.message;
+    } finally {
+      screenshotsRefresh.disabled = false;
+    }
+  }
+
+  screenshotsRefresh.addEventListener('click', loadScreenshots);
+  $('#screenshotClose').addEventListener('click', () => screenshotPreview.close());
+  $('#screenshotCopy').addEventListener('click', () => copyScreenshot(screenshotImage.dataset.screenshot));
+  screenshotPreview.addEventListener('close', () => screenshotImage.removeAttribute('src'));
+  screenshotImage.addEventListener('error', () => {
+    screenshotStatus.textContent = 'Не удалось открыть скриншот. Попробуйте обновить список.';
+  });
+  document.addEventListener('dragstart', e => {
+    const name = e.target.closest('[data-screenshot]')?.dataset.screenshot;
+    if (!name) return;
+    e.preventDefault();
+    api.screenshots.drag(name).catch(e => {
+      if (screenshotPreview.open) screenshotStatus.textContent = e.message;
+      else toast('warn', e.message, 'warn');
+    });
   });
 
   // ------------------------------------------------------------------ logs
