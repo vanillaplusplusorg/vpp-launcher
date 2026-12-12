@@ -3,7 +3,7 @@
 const os = require('os');
 const fsp = require('fs/promises');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 const mc = require('./minecraft');
 const java = require('./java');
 const client = require('./client');
@@ -218,4 +218,75 @@ function accountFor(account) {
   return { name, uuid: account.uuid || offlineUuid(name), token: '0', userType: 'legacy', xuid: '', ely: false };
 }
 
-module.exports = { prepare, start, buildCommand, accountFor, checkedJvmArgs };
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === 'EPERM';
+  }
+}
+
+function matchGameProcess(entries, root, preferredPid = 0, platform = process.platform) {
+  if (!root || !Array.isArray(entries)) return null;
+  const ci = platform === 'win32' || platform === 'darwin';
+  const norm = s => {
+    const slash = String(s || '').replace(/\\/g, '/').replace(/\/+$/, '');
+    return ci ? slash.toLowerCase() : slash;
+  };
+  const target = norm(path.resolve(root));
+  if (!target) return null;
+  const boundary = ch => !ch || /[\s"'/;:]/.test(ch);
+  const matches = [];
+  for (const entry of entries) {
+    const pid = Number(entry?.pid);
+    if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) continue;
+    const cmd = norm(entry?.cmd);
+    if (!/\bjavaw?(?:\.exe)?\b/.test(cmd)) continue;
+    const idx = cmd.indexOf(target);
+    if (idx < 0 || !boundary(cmd[idx + target.length])) continue;
+    if (!/(?:--gamedir|net\.fabricmc|minecraft|\/versions\/|\/libraries\/)/.test(cmd)) continue;
+    matches.push({ pid, cmd: String(entry.cmd || '') });
+  }
+  if (!matches.length) return null;
+  if (preferredPid) {
+    const exact = matches.find(m => m.pid === preferredPid);
+    if (exact) return exact;
+  }
+  return matches[matches.length - 1];
+}
+
+function listJavaProcesses() {
+  return new Promise(resolve => {
+    if (process.platform === 'win32') {
+      const script = "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); Get-CimInstance Win32_Process -Filter \"Name='javaw.exe' OR Name='java.exe'\" | ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }";
+      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 6000 }, (err, stdout) => {
+        if (err) return resolve([]);
+        const entries = [];
+        for (const line of String(stdout || '').split(/\r?\n/)) {
+          const tab = line.indexOf('\t');
+          if (tab <= 0) continue;
+          entries.push({ pid: Number(line.slice(0, tab).trim()), cmd: line.slice(tab + 1) });
+        }
+        resolve(entries);
+      });
+      return;
+    }
+    execFile('ps', ['-eo', 'pid=,args='], { timeout: 5000 }, (err, stdout) => {
+      if (err) return resolve([]);
+      const entries = [];
+      for (const line of String(stdout || '').split(/\r?\n/)) {
+        const m = /^\s*(\d+)\s+(.+)$/.exec(line);
+        if (m) entries.push({ pid: Number(m[1]), cmd: m[2] });
+      }
+      resolve(entries);
+    });
+  });
+}
+
+async function findRunning(root, preferredPid = 0) {
+  return matchGameProcess(await listJavaProcesses(), root, preferredPid);
+}
+
+module.exports = { prepare, start, buildCommand, accountFor, checkedJvmArgs, isPidAlive, matchGameProcess, findRunning };

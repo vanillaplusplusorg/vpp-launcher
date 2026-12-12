@@ -70,3 +70,19 @@ test('Java arguments are checked after parsing quotes and when building the comm
     }), /Недопустимый аргумент/);
   }
 });
+
+test('matchGameProcess finds running Minecraft Java for the exact game directory', () => {
+  const { matchGameProcess, isPidAlive } = require('./game');
+  const root = path.resolve('C:\\Users\\Иван\\AppData\\Roaming\\.vanilla-plus-plus');
+  const entries = [
+    { pid: 101, cmd: 'node.exe --gameDir C:\\Users\\Иван\\AppData\\Roaming\\.vanilla-plus-plus' },
+    { pid: 102, cmd: 'javaw.exe -Xmx4G net.fabricmc.loader.impl.launch.knot.KnotClient --gameDir "C:\\Users\\Иван\\AppData\\Roaming\\.vanilla-plus-plus-2"' },
+    { pid: 103, cmd: 'javaw.exe -Xmx4G net.fabricmc.loader.impl.launch.knot.KnotClient --gameDir "c:\\users\\иван\\appdata\\roaming\\.vanilla-plus-plus"' },
+    { pid: 104, cmd: 'java.exe -Xmx6G net.fabricmc.loader.impl.launch.knot.KnotClient --gameDir "C:\\Users\\Иван\\AppData\\Roaming\\.vanilla-plus-plus"' },
+  ];
+  assert.equal(matchGameProcess(entries, root, 0, 'win32')?.pid, 104);
+  assert.equal(matchGameProcess(entries, root, 103, 'win32')?.pid, 103);
+  assert.equal(matchGameProcess(entries.slice(0, 2), root, 0, 'win32'), null);
+  assert.equal(isPidAlive(process.pid), true);
+  assert.equal(isPidAlive(0), false);
+});

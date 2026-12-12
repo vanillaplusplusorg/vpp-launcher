@@ -2835,8 +2835,10 @@
     draw();
     clearInterval(runTimer);
     runTimer = setInterval(draw, 1000);
-    const how = state.settings.afterLaunch;
-    toast('play', s.server ? `Игра запущена - заходим на ${s.server}` : 'Игра запущена' + (how === 'hide' ? ', лоадер свернётся' : how === 'close' ? ', лоадер закроется' : ''), 'good');
+    if (!s.attached) {
+      const how = state.settings.afterLaunch;
+      toast('play', s.server ? `Игра запущена - заходим на ${s.server}` : 'Игра запущена' + (how === 'hide' ? ', лоадер свернётся' : how === 'close' ? ', лоадер закроется' : ''), 'good');
+    }
   }
 
   function idle(s) {
@@ -2854,7 +2856,7 @@
     } else if (s.cancelled) {
       setLine('<span>Запуск отменён</span>');
     } else if (was === 'running') {
-      state.settings.lastLaunch = { at: runStart, server: runServer?.address || null };
+      state.settings.lastLaunch = { at: runStart, server: runServer?.address || (typeof s.server === 'string' ? s.server : null) };
       const t = Math.round((s.ranFor || 0) / 60000);
       setLine(`<span>Игра закрыта${t ? ` · играли ${t} ${plural(t, 'минуту', 'минуты', 'минут')}` : ''}</span>`);
     } else {
@@ -3267,7 +3269,7 @@
       }).catch(() => {});
     }
 
-    if (boot.state.phase === 'running') running(boot.state);
+    if (boot.state.phase === 'running') running({ ...boot.state, attached: true });
     else if (boot.state.phase === 'busy') busy();
     else idleLine();
 

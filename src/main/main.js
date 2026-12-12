@@ -23,7 +23,7 @@ const updater = require('./updater');
 const uninstall = require('./uninstall');
 const analytics = require('./analytics');
 const gpupref = require('./gpupref');
-const { exists, readTail } = require('./util');
+const { exists, readTail, readJson, writeJson } = require('./util');
 const { MAX_LOG_BYTES, flattenLog4j, takeLogLines } = require('./logs');
 const screenshots = require('./screenshots');
 
@@ -52,7 +52,69 @@ let win = null;
 let settings = null;
 let msAbort = null;
 // Game state: idle, busy (preparing), running.
-const session = { phase: 'idle', abort: null, child: null, startedAt: 0, server: null, outputFile: null, stopping: false };
+const session = { phase: 'idle', abort: null, child: null, pid: 0, watch: null, startedAt: 0, server: null, outputFile: null, stopping: false };
+
+function sessionFile(root = gameRoot()) {
+  return path.join(root, 'launcher', 'session.json');
+}
+
+function stopSessionWatch() {
+  clearInterval(session.watch);
+  session.watch = null;
+}
+
+async function saveSession(root = gameRoot()) {
+  if (!session.pid) return;
+  await writeJson(sessionFile(root), {
+    pid: session.pid,
+    startedAt: session.startedAt,
+    server: session.server || null,
+    outputFile: session.outputFile || path.join(root, 'launcher', 'game-output.log'),
+  }).catch(() => {});
+}
+
+async function clearSession(root = gameRoot()) {
+  await fsp.rm(sessionFile(root), { force: true }).catch(() => {});
+}
+
+function watchAttached(pid) {
+  stopSessionWatch();
+  session.watch = setInterval(() => {
+    if (session.pid !== pid || session.child) {
+      stopSessionWatch();
+      return;
+    }
+    if (!game.isPidAlive(pid)) {
+      stopSessionWatch();
+      onExit(null).catch(() => {});
+    }
+  }, 1500);
+  session.watch.unref?.();
+}
+
+async function attachRunningGame({ notify = false } = {}) {
+  if (session.phase !== 'idle') return false;
+  const root = gameRoot();
+  const saved = await readJson(sessionFile(root), null);
+  const found = await game.findRunning(root, saved?.pid || 0);
+  if (!found) {
+    if (saved) await clearSession(root);
+    return false;
+  }
+  const samePid = saved?.pid === found.pid;
+  session.child = null;
+  session.pid = found.pid;
+  session.stopping = false;
+  session.startedAt = (samePid && Number(saved.startedAt)) || Date.now();
+  session.server = samePid ? (saved.server || null) : (settings.get().lastLaunch?.server || null);
+  session.outputFile = (samePid && saved.outputFile) || path.join(root, 'launcher', 'game-output.log');
+  session.phase = 'running';
+  await saveSession(root);
+  watchAttached(found.pid);
+  log('attached running game pid', found.pid);
+  if (notify) setPhase('running', { attached: true });
+  return true;
+}
 
 function gameRoot() {
   if (settings.get().gameDir) return settings.get().gameDir;
@@ -194,6 +256,7 @@ async function init() {
   if (skinsChanged) settings.update({ accounts });
   const view = settings.view();
   const root = gameRoot();
+  await attachRunningGame();
   const packState = await mrpack.loadState(root);
   const packConfig = mrpack.effectiveConfig(config, packState);
   const project = mrpack.projectId(config);
@@ -221,6 +284,7 @@ async function init() {
 
 async function launch(server) {
   if (session.phase !== 'idle') return { ok: false };
+  if (await attachRunningGame({ notify: true })) return { ok: true };
   if (importRunning) {
     send('game:error', { text: 'Дождитесь окончания импорта' });
     return { ok: false };
@@ -297,9 +361,11 @@ async function launch(server) {
       fs.closeSync(out);
     }
     session.child = started.child;
+    session.pid = started.child.pid || 0;
     session.stopping = false;
     session.outputFile = outputFile;
     session.startedAt = Date.now();
+    await saveSession(root);
     settings.update({ lastLaunch: { at: session.startedAt, server: server || null } });
     log('started', started.command.java, 'pid', started.child.pid);
     analytics.gameStarted({
@@ -354,8 +420,25 @@ async function shutdownWatchdog(file) {
 }
 
 async function onExit(code) {
-  const ranFor = Date.now() - session.startedAt;
+  const prevPid = session.pid;
+  stopSessionWatch();
   session.child = null;
+  session.pid = 0;
+  if (!session.stopping) {
+    // A mod or in-game restart may spawn a replacement Java process right as the old one exits.
+    await new Promise(r => setTimeout(r, 400));
+    const replacement = await game.findRunning(gameRoot());
+    if (replacement && replacement.pid !== prevPid) {
+      session.pid = replacement.pid;
+      session.phase = 'running';
+      await saveSession();
+      watchAttached(replacement.pid);
+      log('reattached restarted game pid', replacement.pid);
+      return;
+    }
+  }
+  await clearSession();
+  const ranFor = Date.now() - session.startedAt;
   const extra = { exitCode: code, ranFor };
   // Exclude launcher-initiated stops from crash detection.
   if (code !== 0 && code !== null && !session.stopping) {
@@ -424,6 +507,11 @@ function stopGame() {
     session.stopping = true;
     try {
       session.child.kill();
+    } catch { /* already gone */ }
+  } else if (session.pid) {
+    session.stopping = true;
+    try {
+      process.kill(session.pid);
     } catch { /* already gone */ }
   }
 }
@@ -902,6 +990,7 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', () => {
+  stopSessionWatch();
   settings?.flush();
 });
 
