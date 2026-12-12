@@ -9,6 +9,8 @@
     const info = await api.info();
     $('#titleVer').textContent = `Vanilla++ ${info.version}`;
     $('#dir').value = info.installDir;
+    $('#gameDir').value = info.gameDir || '';
+    if (!info.gameDir) $('#gameDirField').hidden = true;
     if (info.sakura) $('#pano').src = info.sakura;
   }
 

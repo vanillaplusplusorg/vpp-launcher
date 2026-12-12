@@ -11,6 +11,7 @@
     const info = await api.info();
     $('#titleVer').textContent = `Vanilla++ ${info.version}`;
     $('#dir').value = info.defaultDir;
+    $('#gameDir').value = info.defaultGameDir || '';
     if (info.sakura) $('#pano').src = info.sakura;
     api.onProgress(({ progress, text }) => {
       $('#progress').hidden = false;
@@ -26,8 +27,13 @@
   };
 
   $('#browse').onclick = async () => {
-    const dir = await api.pick();
+    const dir = await api.pick('install', $('#dir').value.trim());
     if (dir) $('#dir').value = dir;
+  };
+
+  $('#browseGame').onclick = async () => {
+    const dir = await api.pick('game', $('#gameDir').value.trim());
+    if (dir) $('#gameDir').value = dir;
   };
 
   $('#install').onclick = async () => {
@@ -48,17 +54,25 @@
       $('#err').textContent = 'Укажите папку установки';
       return;
     }
+    const gameDir = $('#gameDir').value.trim();
+    if (!gameDir) {
+      $('#err').textContent = 'Укажите папку файлов игры';
+      return;
+    }
     busy = true;
     $('#err').textContent = '';
     $('#install').disabled = true;
     $('#browse').disabled = true;
     $('#dir').disabled = true;
+    $('#browseGame').disabled = true;
+    $('#gameDir').disabled = true;
     $('#cancel').disabled = true;
     $('#progress').hidden = false;
     $('#installLabel').textContent = 'Устанавливаем…';
     try {
       const result = await api.install({
         dir,
+        gameDir,
         desktop: $('#desktop').checked,
         startMenu: $('#startMenu').checked,
       });
@@ -78,6 +92,8 @@
       $('#install').disabled = false;
       $('#browse').disabled = false;
       $('#dir').disabled = false;
+      $('#browseGame').disabled = false;
+      $('#gameDir').disabled = false;
       $('#cancel').disabled = false;
       $('#installLabel').textContent = 'Установить';
       $('#progText').textContent = 'Не получилось';

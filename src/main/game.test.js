@@ -83,6 +83,18 @@ test('matchGameProcess finds running Minecraft Java for the exact game directory
   assert.equal(matchGameProcess(entries, root, 0, 'win32')?.pid, 104);
   assert.equal(matchGameProcess(entries, root, 103, 'win32')?.pid, 103);
   assert.equal(matchGameProcess(entries.slice(0, 2), root, 0, 'win32'), null);
+  assert.equal(
+    matchGameProcess([
+      { pid: 105, cmd: '"C:\\Users\\Иван\\AppData\\Roaming\\.vanilla-plus-plus-java\\bin\\javaw.exe" net.fabricmc.loader.impl.launch.knot.KnotClient --gameDir "C:\\Users\\Иван\\AppData\\Roaming\\.vanilla-plus-plus"' },
+    ], root, 0, 'win32')?.pid,
+    105,
+  );
+  assert.equal(
+    matchGameProcess([
+      { pid: 106, cmd: '/usr/bin/java -cp /home/user/vpp/libraries/a.jar net.fabricmc.loader.impl.launch.knot.KnotClient --gameDir /home/user/vpp' },
+    ], '/vpp', 0, 'linux'),
+    null,
+  );
   assert.equal(isPidAlive(process.pid), true);
   assert.equal(isPidAlive(0), false);
 });

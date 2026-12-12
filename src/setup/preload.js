@@ -10,7 +10,7 @@ async function call(channel, ...args) {
 
 contextBridge.exposeInMainWorld('setup', {
   info: () => call('setup:info'),
-  pick: () => call('setup:pick'),
+  pick: (kind, currentPath) => call('setup:pick', kind, currentPath),
   install: opts => call('setup:install', opts),
   launch: () => call('setup:launch'),
   close: () => call('setup:close'),

@@ -18,6 +18,7 @@
     "src/renderer/assets/logo.png",
     "src/setup/assets/backdrop.jpg",
     "build/icon.png",
+    "launcher.config.json",
     "package.json",
     "!src/**/*.test.js"
   ],

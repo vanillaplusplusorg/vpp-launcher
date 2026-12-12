@@ -11,6 +11,44 @@ function targetDir(dir, fallback) {
     ? target : path.join(target, 'Vanilla++');
 }
 
+function sameOrInside(parent, child) {
+  const norm = p => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
+  const rel = path.relative(norm(parent), norm(child));
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+function gameTargetDir(dir, fallback, installTarget = '') {
+  const raw = String(dir || '').trim();
+  if (/[\r\n\0]/.test(raw)) throw new Error('Некорректный путь к папке игры');
+  const target = path.resolve(raw || fallback);
+  if (path.parse(target).root === target) throw new Error('Укажите папку файлов игры, не корень диска');
+  if (installTarget && sameOrInside(installTarget, target)) {
+    throw new Error('Папка игры не должна находиться внутри папки установки лаунчера');
+  }
+  return target;
+}
+
+async function writeInstallConfig(target, gameDir) {
+  await fs.writeFile(
+    path.join(target, 'install.json'),
+    `${JSON.stringify({ gameDir }, null, 2)}\n`,
+    'utf8',
+  );
+}
+
+function readInstallGameDir(target) {
+  if (!target) return '';
+  try {
+    const raw = require('fs').readFileSync(path.join(target, 'install.json'), 'utf8');
+    const data = JSON.parse(raw);
+    const dir = typeof data?.gameDir === 'string' ? data.gameDir.trim() : '';
+    if (!dir || /[\r\n\0]/.test(dir)) return '';
+    return path.resolve(dir);
+  } catch {
+    return '';
+  }
+}
+
 async function extractZip(zip, dest) {
   await new Promise((resolve, reject) => {
     const child = spawn('tar', ['-xf', zip, '-C', dest], { windowsHide: true });
@@ -78,4 +116,4 @@ async function installTrustedZip(dir, fallback, zip, extract = extractZip) {
   }
 }
 
-module.exports = { targetDir, installTrustedZip };
+module.exports = { targetDir, gameTargetDir, writeInstallConfig, readInstallGameDir, installTrustedZip };

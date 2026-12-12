@@ -134,6 +134,7 @@ function open(info) {
   handle('uninstall:info', () => ({
     version: VERSION,
     installDir: installDir(),
+    gameDir: info.gameDir || '',
     sakura: info.sakura,
   }));
   handle('uninstall:run', opts => run({ wipe: !!opts?.wipe, gameDir: info.gameDir }));

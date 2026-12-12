@@ -91,7 +91,7 @@ Only with your consent: your system, versions and session lengths. The full list
 By default it asks Windows to run the game on the most powerful GPU, using the standard per-app preference from Windows display settings, written into your user profile. Nothing system-wide changes and no other programs are touched. Turn off the "Дискретная графика" toggle in settings and the entry is removed.
 
 **Where are the game files and mods?**
-In `%APPDATA%\.vanilla-plus-plus`. The "Папка игры" button in the launcher opens it for you. Mods live in `mods`, logs in `launcher`.
+By default in `%APPDATA%\.vanilla-plus-plus`, customizable during installation, or next to the launcher in the portable build. The "Папка игры" button in the launcher opens it for you. Mods live in `mods`, logs in `launcher`.
 
 **Can I play without a Mojang license?**
 Yes, add an offline account with a nickname. This only works on servers that allow it, and our server does.

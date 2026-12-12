@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs/promises');
 const path = require('path');
 const os = require('os');
-const { targetDir, installTrustedZip } = require('./install');
+const { targetDir, gameTargetDir, writeInstallConfig, readInstallGameDir, installTrustedZip } = require('./install');
 
 async function fixture(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'vpp-setup-'));
@@ -60,4 +60,27 @@ test('foreign directories are rejected without touching their files', async t =>
   await assert.rejects(installTrustedZip(target, target, 'dummy.zip', unpack), /Папка не пуста/);
   assert.equal(await fs.readFile(path.join(target, 'user.txt'), 'utf8'), 'user-data');
   assert.throws(() => targetDir(path.parse(target).root, target), /не корень диска/);
+});
+
+test('gameTargetDir validates custom game folder and rejects unsafe targets', async t => {
+  const { root, target } = await fixture(t);
+  const fallback = path.join(root, '.vanilla-plus-plus');
+  const custom = path.join(root, 'Games', 'VPP');
+
+  assert.equal(gameTargetDir('', fallback, target), path.resolve(fallback));
+  assert.equal(gameTargetDir(custom, fallback, target), path.resolve(custom));
+  assert.throws(() => gameTargetDir(path.parse(target).root, fallback, target), /не корень диска/);
+  assert.throws(() => gameTargetDir('C:\\bad\npath', fallback, target), /Некорректный путь/);
+  assert.throws(() => gameTargetDir(target, fallback, target), /внутри папки установки/);
+  assert.throws(() => gameTargetDir(path.join(target, 'game'), fallback, target), /внутри папки установки/);
+});
+
+test('install.json persists chosen gameDir and survives reinstall', async t => {
+  const { root, target } = await fixture(t);
+  const custom = path.join(root, 'MyGame');
+  await writeInstallConfig(target, custom);
+  assert.equal(readInstallGameDir(target), path.resolve(custom));
+
+  await installTrustedZip(target, target, 'dummy.zip', unpack);
+  assert.equal(readInstallGameDir(target), path.resolve(custom));
 });

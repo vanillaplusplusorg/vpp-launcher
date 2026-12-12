@@ -237,15 +237,23 @@ function matchGameProcess(entries, root, preferredPid = 0, platform = process.pl
   };
   const target = norm(path.resolve(root));
   if (!target) return null;
-  const boundary = ch => !ch || /[\s"'/;:]/.test(ch);
+  const leftBoundary = ch => !ch || /[\s"'=;:]/.test(ch);
+  const rightBoundary = ch => !ch || /[\s"'/;:]/.test(ch);
+  const hasTarget = cmd => {
+    for (let from = 0; ; ) {
+      const idx = cmd.indexOf(target, from);
+      if (idx < 0) return false;
+      if (leftBoundary(cmd[idx - 1]) && rightBoundary(cmd[idx + target.length])) return true;
+      from = idx + 1;
+    }
+  };
   const matches = [];
   for (const entry of entries) {
     const pid = Number(entry?.pid);
     if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) continue;
     const cmd = norm(entry?.cmd);
     if (!/\bjavaw?(?:\.exe)?\b/.test(cmd)) continue;
-    const idx = cmd.indexOf(target);
-    if (idx < 0 || !boundary(cmd[idx + target.length])) continue;
+    if (!hasTarget(cmd)) continue;
     if (!/(?:--gamedir|net\.fabricmc|minecraft|\/versions\/|\/libraries\/)/.test(cmd)) continue;
     matches.push({ pid, cmd: String(entry.cmd || '') });
   }

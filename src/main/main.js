@@ -24,6 +24,7 @@ const uninstall = require('./uninstall');
 const analytics = require('./analytics');
 const gpupref = require('./gpupref');
 const { exists, readTail, readJson, writeJson } = require('./util');
+const { detectInstallContext, resolveGameRoot } = require('./paths');
 const { MAX_LOG_BYTES, flattenLog4j, takeLogLines } = require('./logs');
 const screenshots = require('./screenshots');
 
@@ -92,34 +93,53 @@ function watchAttached(pid) {
   session.watch.unref?.();
 }
 
+let attachTask = null;
+
 async function attachRunningGame({ notify = false } = {}) {
   if (session.phase !== 'idle') return false;
-  const root = gameRoot();
-  const saved = await readJson(sessionFile(root), null);
-  const found = await game.findRunning(root, saved?.pid || 0);
-  if (!found) {
-    if (saved) await clearSession(root);
-    return false;
+  if (!attachTask) {
+    attachTask = (async () => {
+      const root = gameRoot();
+      const saved = await readJson(sessionFile(root), null);
+      const found = await game.findRunning(root, saved?.pid || 0);
+      if (!found) {
+        if (saved) await clearSession(root);
+        return false;
+      }
+      if (session.phase !== 'idle') return false;
+      const samePid = saved?.pid === found.pid;
+      session.child = null;
+      session.pid = found.pid;
+      session.stopping = false;
+      session.startedAt = (samePid && Number(saved.startedAt)) || Date.now();
+      session.server = samePid ? (saved.server || null) : (settings.get().lastLaunch?.server || null);
+      session.outputFile = (samePid && saved.outputFile) || path.join(root, 'launcher', 'game-output.log');
+      session.phase = 'running';
+      await saveSession(root);
+      watchAttached(found.pid);
+      log('attached running game pid', found.pid);
+      return true;
+    })().finally(() => { attachTask = null; });
   }
-  const samePid = saved?.pid === found.pid;
-  session.child = null;
-  session.pid = found.pid;
-  session.stopping = false;
-  session.startedAt = (samePid && Number(saved.startedAt)) || Date.now();
-  session.server = samePid ? (saved.server || null) : (settings.get().lastLaunch?.server || null);
-  session.outputFile = (samePid && saved.outputFile) || path.join(root, 'launcher', 'game-output.log');
-  session.phase = 'running';
-  await saveSession(root);
-  watchAttached(found.pid);
-  log('attached running game pid', found.pid);
-  if (notify) setPhase('running', { attached: true });
-  return true;
+  const attached = await attachTask;
+  if (attached && notify && session.phase === 'running') setPhase('running', { attached: true });
+  return attached;
 }
 
+const INSTALL_DIR = path.dirname(process.execPath);
+const INSTALL_CONTEXT = detectInstallContext(INSTALL_DIR);
+
 function gameRoot() {
-  if (settings.get().gameDir) return settings.get().gameDir;
-  if (process.env.VANILLA_GAME_DIR) return path.resolve(process.env.VANILLA_GAME_DIR);
-  return path.join(app.getPath('appData'), config.gameDirName || '.vanilla-plus');
+  return resolveGameRoot({
+    envGameDir: process.env.VANILLA_GAME_DIR,
+    settingsGameDir: settings?.get().gameDir,
+    ...INSTALL_CONTEXT,
+    appDataDir: app.getPath('appData'),
+    gameDirName: config.gameDirName || '.vanilla-plus',
+    installDir: INSTALL_DIR,
+    isPackaged: app.isPackaged,
+    platform: process.platform,
+  });
 }
 
 function send(channel, payload) {
@@ -256,7 +276,7 @@ async function init() {
   if (skinsChanged) settings.update({ accounts });
   const view = settings.view();
   const root = gameRoot();
-  await attachRunningGame();
+  setImmediate(() => attachRunningGame({ notify: true }).catch(() => {}));
   const packState = await mrpack.loadState(root);
   const packConfig = mrpack.effectiveConfig(config, packState);
   const project = mrpack.projectId(config);
@@ -429,12 +449,16 @@ async function onExit(code) {
     await new Promise(r => setTimeout(r, 400));
     const replacement = await game.findRunning(gameRoot());
     if (replacement && replacement.pid !== prevPid) {
-      session.pid = replacement.pid;
-      session.phase = 'running';
-      await saveSession();
-      watchAttached(replacement.pid);
-      log('reattached restarted game pid', replacement.pid);
-      return;
+      if (session.stopping) {
+        try { process.kill(replacement.pid); } catch { /* already gone */ }
+      } else {
+        session.pid = replacement.pid;
+        session.phase = 'running';
+        await saveSession();
+        watchAttached(replacement.pid);
+        log('reattached restarted game pid', replacement.pid);
+        return;
+      }
     }
   }
   await clearSession();
@@ -503,13 +527,12 @@ async function exitCrash(since) {
 }
 
 function stopGame() {
+  if (session.phase === 'running') session.stopping = true;
   if (session.child) {
-    session.stopping = true;
     try {
       session.child.kill();
     } catch { /* already gone */ }
   } else if (session.pid) {
-    session.stopping = true;
     try {
       process.kill(session.pid);
     } catch { /* already gone */ }

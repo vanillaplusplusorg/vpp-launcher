@@ -6,9 +6,14 @@ const fsp = require('fs/promises');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 const { pathToFileURL } = require('url');
-const { installTrustedZip } = require('./install');
+const { targetDir, gameTargetDir, writeInstallConfig, readInstallGameDir, installTrustedZip } = require('./install');
 
 const VERSION = require('../../package.json').version;
+let GAME_DIR_NAME = '.vanilla-plus-plus';
+try {
+  const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'launcher.config.json'), 'utf8'));
+  if (typeof cfg?.gameDirName === 'string' && cfg.gameDirName.trim()) GAME_DIR_NAME = cfg.gameDirName.trim();
+} catch { /* fallback to default */ }
 const APP_NAME = 'Vanilla++';
 const PUBLISHER = 'Vanilla++';
 /** Apps & Features / «Программы и компоненты» */
@@ -25,6 +30,25 @@ function payloadPath() {
 
 function defaultDir() {
   return path.join(process.env.LOCALAPPDATA || app.getPath('appData'), 'Programs', APP_NAME);
+}
+
+function defaultGameDir() {
+  return path.join(app.getPath('appData'), GAME_DIR_NAME);
+}
+
+function nearestExistingDir(candidate, fallback) {
+  let cur = String(candidate || '').trim();
+  if (!cur) cur = fallback;
+  try {
+    cur = path.resolve(cur);
+    for (let i = 0; i < 16; i++) {
+      if (fs.existsSync(cur) && fs.statSync(cur).isDirectory()) return cur;
+      const parent = path.dirname(cur);
+      if (parent === cur) break;
+      cur = parent;
+    }
+  } catch { /* fallback */ }
+  return fallback;
 }
 
 function createWindow() {
@@ -163,12 +187,19 @@ async function writeShortcut(link, target, args = '') {
 
 let installing = false;
 
-async function install({ dir, desktop, startMenu }) {
+async function install({ dir, gameDir, desktop, startMenu }) {
   if (installing) throw new Error('Установка уже идёт');
   installing = true;
   try {
     const zip = payloadPath();
     if (!fs.existsSync(zip)) throw new Error('В установщике нет файлов приложения');
+
+    const expectedTarget = targetDir(dir, defaultDir());
+    const gameTarget = gameTargetDir(gameDir, defaultGameDir(), expectedTarget);
+    await fsp.mkdir(gameTarget, { recursive: true });
+    if (!(await fsp.stat(gameTarget)).isDirectory()) {
+      throw new Error('Указанный путь к папке игры не является папкой');
+    }
 
     const send = (progress, text) => {
       if (win && !win.isDestroyed()) win.webContents.send('setup:progress', { progress, text });
@@ -177,6 +208,8 @@ async function install({ dir, desktop, startMenu }) {
     send(0.08, 'Распаковываем файлы…');
     const target = await installTrustedZip(dir, defaultDir(), zip);
     const exe = path.join(target, `${APP_NAME}.exe`);
+
+    await writeInstallConfig(target, gameTarget);
 
     send(0.9, 'Ярлыки и удаление…');
     await writeUninstaller(target, exe);
@@ -195,7 +228,7 @@ async function install({ dir, desktop, startMenu }) {
 
     send(1, 'Готово');
     lastExe = exe;
-    return { dir: target, exe };
+    return { dir: target, gameDir: gameTarget, exe };
   } finally {
     installing = false;
   }
@@ -215,12 +248,15 @@ app.whenReady().then(() => {
   handle('setup:info', async () => ({
     version: VERSION,
     defaultDir: defaultDir(),
+    defaultGameDir: readInstallGameDir(defaultDir()) || defaultGameDir(),
     sakura: pathToFileURL(path.join(__dirname, 'assets', 'backdrop.jpg')).href,
   }));
-  handle('setup:pick', async () => {
+  handle('setup:pick', async (kind, currentPath) => {
+    const isGame = kind === 'game';
+    const fallback = isGame ? defaultGameDir() : defaultDir();
     const result = await dialog.showOpenDialog(win, {
-      title: 'Папка установки',
-      defaultPath: defaultDir(),
+      title: isGame ? 'Папка файлов игры' : 'Папка установки',
+      defaultPath: nearestExistingDir(currentPath, fallback),
       properties: ['openDirectory', 'createDirectory'],
     });
     return result.canceled ? null : result.filePaths[0];

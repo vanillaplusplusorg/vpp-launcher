@@ -3271,7 +3271,7 @@
 
     if (boot.state.phase === 'running') running({ ...boot.state, attached: true });
     else if (boot.state.phase === 'busy') busy();
-    else idleLine();
+    else if (phase === 'idle') idleLine();
 
     const first = location.hash.slice(1);
     if (first === 'profile') show('accounts');
