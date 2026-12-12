@@ -235,7 +235,7 @@ function matchGameProcess(entries, root, preferredPid = 0, platform = process.pl
     const slash = String(s || '').replace(/\\/g, '/').replace(/\/+$/, '');
     return ci ? slash.toLowerCase() : slash;
   };
-  const target = norm(path.resolve(root));
+  const target = norm((platform === 'win32' ? path.win32 : path.posix).resolve(root));
   if (!target) return null;
   const leftBoundary = ch => !ch || /[\s"'=;:]/.test(ch);
   const rightBoundary = ch => !ch || /[\s"'/;:]/.test(ch);

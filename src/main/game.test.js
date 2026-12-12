@@ -73,7 +73,7 @@ test('Java arguments are checked after parsing quotes and when building the comm
 
 test('matchGameProcess finds running Minecraft Java for the exact game directory', () => {
   const { matchGameProcess, isPidAlive } = require('./game');
-  const root = path.resolve('C:\\Users\\Иван\\AppData\\Roaming\\.vanilla-plus-plus');
+  const root = 'C:\\Users\\Иван\\AppData\\Roaming\\.vanilla-plus-plus';
   const entries = [
     { pid: 101, cmd: 'node.exe --gameDir C:\\Users\\Иван\\AppData\\Roaming\\.vanilla-plus-plus' },
     { pid: 102, cmd: 'javaw.exe -Xmx4G net.fabricmc.loader.impl.launch.knot.KnotClient --gameDir "C:\\Users\\Иван\\AppData\\Roaming\\.vanilla-plus-plus-2"' },
