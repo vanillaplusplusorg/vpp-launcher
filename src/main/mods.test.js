@@ -58,3 +58,21 @@ test('a rejected recycle operation keeps the mod available and ignores pack tras
   assert.equal(recycle.mock.callCount(), 1);
   assert.deepEqual(await fs.readFile(path.join(trash, path.basename(old))), jar);
 });
+
+test('keepExisting preserves an installed mod version while default add replaces it', async t => {
+  const { root } = await fixture(t);
+  const older = zip([{ name: 'fabric.mod.json', data: JSON.stringify({ id: 'sodium', name: 'Sodium', version: '0.9.5-beta.3' }) }]);
+  const newer = zip([{ name: 'fabric.mod.json', data: JSON.stringify({ id: 'sodium', name: 'Sodium', version: '0.9.5' }) }]);
+  const olderSrc = path.join(root, 'sodium-0.9.5-beta.3.jar');
+  const newerSrc = path.join(root, 'sodium-0.9.5.jar');
+  await fs.writeFile(olderSrc, older);
+  await fs.writeFile(newerSrc, newer);
+  await mods.add(root, '26.3', [olderSrc]);
+  const [kept] = await mods.add(root, '26.3', [newerSrc], { keepExisting: true });
+  assert.equal(kept.kept, true);
+  assert.equal(kept.file, 'sodium-0.9.5-beta.3.jar');
+  assert.deepEqual(await fs.readFile(path.join(root, 'mods', 'sodium-0.9.5-beta.3.jar')), older);
+  const [replaced] = await mods.add(root, '26.3', [newerSrc]);
+  assert.equal(replaced.replaced, true);
+  assert.deepEqual(await fs.readFile(path.join(root, 'mods', 'sodium-0.9.5.jar')), newer);
+});

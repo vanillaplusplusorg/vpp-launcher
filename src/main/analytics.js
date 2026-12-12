@@ -47,13 +47,17 @@ function winGpu() {
   });
 }
 
+function parseLinuxGpuLine(line) {
+  return String(line || '').replace(/^(?:[0-9a-f]+:)?[0-9a-f]{2}:[0-9a-f]{2}\.[0-9a-f]\s+[^:]+:\s*/i, '').trim();
+}
+
 function linuxGpu() {
   return new Promise(resolve => {
     execFile('lspci', [], { windowsHide: true, timeout: 8000 }, (err, stdout) => {
       if (err) return resolve('');
       const names = String(stdout).split('\n')
         .filter(l => /vga|3d controller/i.test(l))
-        .map(l => l.split(':', 3)[2]?.trim());
+        .map(parseLinuxGpuLine);
       resolve(pickGpu(names));
     });
   });
@@ -142,4 +146,4 @@ async function gameEnded({ config, settings, durationS, exitCode, crashed }) {
   return post(ep, [row]);
 }
 
-module.exports = { endpoint, consented, clientId, gpuOf, specs, gameStarted, gameEnded, defaultGpuDetector, pickGpu };
+module.exports = { endpoint, consented, clientId, gpuOf, specs, gameStarted, gameEnded, defaultGpuDetector, pickGpu, parseLinuxGpuLine };

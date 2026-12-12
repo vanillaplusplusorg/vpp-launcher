@@ -106,7 +106,7 @@ async function list(root, mc) {
   return mods.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
 }
 
-async function add(root, mc, files) {
+async function add(root, mc, files, { keepExisting = false } = {}) {
   const dir = modsDir(root);
   await fsp.mkdir(dir, { recursive: true });
   const existing = await list(root, mc);
@@ -133,9 +133,13 @@ async function add(root, mc, files) {
       continue;
     }
     const same = existing.find(m => m.id === info.id);
+    if (keepExisting && same) {
+      results.push({ file: same.file, name: same.name, id: info.id, kept: true });
+      continue;
+    }
     const target = path.join(dir, name);
     if (path.resolve(source) === path.resolve(target)) {
-      results.push({ file: name, name: info.name, replaced: false });
+      results.push({ file: name, name: info.name, id: info.id, replaced: false });
       continue;
     }
     const staging = await fsp.mkdtemp(path.join(dir, '.incoming-'));
@@ -154,7 +158,7 @@ async function add(root, mc, files) {
     } finally {
       await fsp.rm(staging, { recursive: true, force: true });
     }
-    results.push({ file: name, name: info.name, replaced: !!same });
+    results.push({ file: name, name: info.name, id: info.id, replaced: !!same });
   }
   return results;
 }

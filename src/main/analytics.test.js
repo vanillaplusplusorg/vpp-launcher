@@ -48,6 +48,14 @@ test('the discrete adapter wins over an integrated one', () => {
   assert.equal(analytics.pickGpu([intel]), intel);
   assert.equal(analytics.pickGpu([]), '');
   assert.equal(analytics.pickGpu(['  ', '', intel]), intel);
+  assert.equal(
+    analytics.parseLinuxGpuLine('0000:01:00.0 VGA compatible controller: NVIDIA Corporation AD107M [GeForce RTX 4060]'),
+    'NVIDIA Corporation AD107M [GeForce RTX 4060]',
+  );
+  assert.equal(
+    analytics.parseLinuxGpuLine('01:00.0 3D controller: NVIDIA Corporation GA107M'),
+    'NVIDIA Corporation GA107M',
+  );
 });
 
 test('the gpu is detected once a week, fresh caches are trusted', async () => {

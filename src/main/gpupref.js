@@ -24,10 +24,20 @@ function queryArgs() {
 function ourPaths(output) {
   const out = [];
   for (const line of String(output).split(/\r?\n/)) {
-    const m = /^(.+?)\s+REG_SZ\s+GpuPreference=2;/i.exec(line.trim());
+    const m = /^(.+?)\s+REG_SZ\s+GpuPreference=2;$/i.exec(line.trim());
     if (m) out.push(m[1].trim());
   }
   return out;
+}
+
+function queryWinRegistry() {
+  return new Promise(resolve => {
+    const script = `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $p = Get-ItemProperty -Path 'Registry::${KEY}' -ErrorAction SilentlyContinue; if ($p) { $p.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' -and $_.Value -eq '${PREFERENCE}' } | ForEach-Object { $_.Name } }`;
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 6000 }, (err, stdout) => {
+      if (err) return run(queryArgs()).then(out => resolve(ourPaths(out)));
+      resolve(String(stdout || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean));
+    });
+  });
 }
 
 function run(args) {
@@ -46,13 +56,22 @@ async function preferDiscrete(exe) {
 // Values for the bundled runtime and for the player's custom Java path; other
 // programs' preferences are left completely alone. Registry value names are
 // always Windows paths, so the separator is a literal backslash.
+function normWinPath(p) {
+  return String(p || '').replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+}
+
 function ownedPaths(paths, rootPrefix, customJava) {
-  return (paths || []).filter(p => p === customJava || p.startsWith(rootPrefix + '\\'));
+  const root = normWinPath(rootPrefix);
+  const custom = normWinPath(customJava);
+  return (paths || []).filter(p => {
+    const norm = normWinPath(p);
+    return (custom && norm === custom) || (root && norm.startsWith(root + '\\'));
+  });
 }
 
 async function clearOwned(rootPrefix, customJava) {
   if (process.platform !== 'win32') return;
-  const paths = ownedPaths(ourPaths(await run(queryArgs())), rootPrefix, customJava);
+  const paths = ownedPaths(await queryWinRegistry(), rootPrefix, customJava);
   for (const p of paths) await run(deleteArgs(p));
 }
 

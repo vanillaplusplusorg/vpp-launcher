@@ -151,16 +151,14 @@
       [2, 6, 0.05, 4, 12, 4, 0, 48, 0.25],
     ];
     for (const p of parts) box(data, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
-    const inner = data.length / 5;
     for (const p of clothes) {
       box(data, p[0], p[1], p[2], p[3] + p[8] * 2, p[4] + p[8] * 2, p[5] + p[8] * 2, p[6], p[7], [p[3], p[4], p[5]]);
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
     count = data.length / 5;
-    return inner;
   }
-  let innerCount = build();
+  build();
 
   function resize() {
     const w = Math.max(1, canvas.clientWidth);
@@ -174,9 +172,9 @@
     gl.viewport(0, 0, canvas.width, canvas.height);
   }
 
-  function draw() {
+  function draw(dt) {
     resize();
-    if (!dragging) yaw += 0.004;
+    if (!dragging) yaw += 0.24 * dt;
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     if (!ready) return;
@@ -199,9 +197,12 @@
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
-  function frame() {
-    const page = document.querySelector('.page[data-page="accounts"]');
-    if (page && page.classList.contains('on')) draw();
+  const accountsPage = document.querySelector('.page[data-page="accounts"]');
+  let lastFrame = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - lastFrame) / 1000);
+    lastFrame = now;
+    if (!document.hidden && accountsPage && accountsPage.classList.contains('on')) draw(dt);
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
@@ -222,9 +223,26 @@
     probe.height = img.naturalHeight;
     const ctx = probe.getContext('2d', { willReadFrequently: true });
     ctx.drawImage(img, 0, 0);
-    const x = Math.min(img.naturalWidth - 1, Math.floor(47 * img.naturalWidth / 64));
-    const y = Math.min(img.naturalHeight - 1, Math.floor(16 * img.naturalHeight / 64));
+    // Slim (3px) arms leave columns x=54..55, y=20..31 transparent.
+    const x = Math.min(img.naturalWidth - 1, Math.floor(54 * img.naturalWidth / 64));
+    const y = Math.min(img.naturalHeight - 1, Math.floor(20 * img.naturalHeight / 64));
     return ctx.getImageData(x, y, 1, 1).data[3] < 16;
+  }
+
+  function normalizeSkin(img) {
+    if (img.naturalHeight * 2 > img.naturalWidth) return img;
+    const size = Math.max(64, img.naturalWidth);
+    const scale = size / 64;
+    const out = document.createElement('canvas');
+    out.width = size;
+    out.height = size;
+    const ctx = out.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(img, 0, 0, size, size / 2);
+    // Copy legacy right leg/arm to the 64x64 left leg/arm slots.
+    ctx.drawImage(img, 0, 16 * scale, 16 * scale, 16 * scale, 16 * scale, 48 * scale, 16 * scale, 16 * scale);
+    ctx.drawImage(img, 40 * scale, 16 * scale, 16 * scale, 16 * scale, 32 * scale, 48 * scale, 16 * scale, 16 * scale);
+    return out;
   }
 
   let seq = 0;
@@ -242,12 +260,11 @@
     const nextSlim = isSlim(img);
     if (nextSlim !== slim) {
       slim = nextSlim;
-      innerCount = build();
+      build();
     }
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, normalizeSkin(img));
     ready = true;
-    void innerCount;
   }
 
   canvas.addEventListener('pointerdown', e => {

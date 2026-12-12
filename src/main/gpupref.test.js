@@ -19,6 +19,7 @@ test('only values with our format count as ours', () => {
     '    C:\\games\\javaw.exe    REG_SZ    GpuPreference=2;',
     '    DirectXUserGlobalPreferences    REG_SZ    SwapChainUpgradeMode=1;',
     '    C:\\other\\game.exe    REG_SZ    AutoHDREnable=2;',
+    '    C:\\other\\hdr.exe    REG_SZ    GpuPreference=2;AutoHDREnable=2;',
     '',
   ].join('\r\n');
   assert.deepEqual(gpupref.ourPaths(output), ['C:\\games\\javaw.exe']);
@@ -37,5 +38,7 @@ test('cleanup touches only the launcher runtime and the picked custom Java', () 
   ];
   assert.deepEqual(gpupref.ownedPaths(paths, rootPrefix, custom),
     ['D:\\games\\.vanilla-plus-plus\\runtime\\jre\\bin\\javaw.exe', custom]);
+  assert.deepEqual(gpupref.ownedPaths(['d:\\games\\.vanilla-plus-plus\\runtime\\jre\\bin\\javaw.exe'], rootPrefix + '\\', ''),
+    ['d:\\games\\.vanilla-plus-plus\\runtime\\jre\\bin\\javaw.exe']);
   assert.deepEqual(gpupref.ownedPaths([], rootPrefix, custom), []);
 });

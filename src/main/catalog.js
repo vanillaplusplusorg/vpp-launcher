@@ -1,5 +1,6 @@
 'use strict';
 
+const fsp = require('fs/promises');
 const path = require('path');
 const { modrinth, readJson, writeJson, exists } = require('./util');
 const { downloadFile } = require('./download');
@@ -329,4 +330,41 @@ async function download(url, file, { sha1, size } = {}) {
   await downloadFile(url, file, { sha1, size: size || undefined });
 }
 
-module.exports = { search, project, resolve, download, remember, modFilter };
+async function install({ root, mc, source, kind, projectId, versionId, seen = new Set(), onlyIfMissing = false }) {
+  const key = `${source}:${kind}:${projectId}`;
+  if (seen.has(key)) return [];
+  seen.add(key);
+  if (onlyIfMissing && await installed(root, kind, source, projectId)) return [];
+  const file = await resolve(source, kind, projectId, mc, versionId);
+  const dir = path.join(root, 'launcher', 'incoming', `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+  const tmp = path.join(dir, packs.safeName(file.filename));
+  const names = [];
+  try {
+    await download(file.url, tmp, file);
+    if (kind === 'mod') {
+      const [result] = await mods.add(root, mc, [tmp], { keepExisting: onlyIfMissing });
+      if (result?.error && !result.builtin) throw new Error(result.error);
+      if (result?.builtin) return names;
+      if (result?.kept) {
+        await remember(root, source, projectId, result.file);
+        return names;
+      }
+      names.push(result?.name || file.filename);
+      await remember(root, source, projectId, path.basename(tmp));
+    } else {
+      const saved = await packs.place(root, kind, tmp, file.filename, { enable: true });
+      names.push(saved.replace(/\.zip$/i, ''));
+      await remember(root, source, projectId, saved);
+    }
+  } finally {
+    await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+  if (kind === 'mod') {
+    for (const dep of (file.dependencies || []).slice(0, 8)) {
+      names.push(...await install({ root, mc, source: dep.source, kind: 'mod', projectId: dep.id, seen, onlyIfMissing: true }));
+    }
+  }
+  return names;
+}
+
+module.exports = { search, project, resolve, download, remember, installed, install, modFilter };

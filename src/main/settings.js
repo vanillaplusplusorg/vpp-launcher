@@ -45,6 +45,7 @@ const DEFAULTS = {
   gpu: null,
   gpuAt: 0,
   discreteGpu: true,
+  packAutoUpdate: true,
 };
 
 class Settings {

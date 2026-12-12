@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { iconOf, readVarint, statusOf } = require('./ping');
+const { parseAddress, flatten, iconOf, readVarint, statusOf } = require('./ping');
 
 test('a server favicon must be a data image without markup', () => {
   assert.equal(iconOf({ favicon: 'data:image/png;base64,abc' }), 'data:image/png;base64,abc');
@@ -20,4 +20,15 @@ test('truncated, oversized and malformed status fields are rejected', () => {
   }
   const json = Buffer.from('{"players":{"online":1}}');
   assert.equal(statusOf(Buffer.concat([Buffer.from([json.length]), json]), 0).players.online, 1);
+});
+
+test('parseAddress handles IPv6, port zero and rejects malformed addresses', () => {
+  assert.deepEqual(parseAddress('mc.vanillaplus.plus'), { host: 'mc.vanillaplus.plus', port: null });
+  assert.deepEqual(parseAddress('mc.vanillaplus.plus:25566'), { host: 'mc.vanillaplus.plus', port: 25566 });
+  assert.deepEqual(parseAddress('example.com:0'), { host: 'example.com', port: 0 });
+  assert.deepEqual(parseAddress('::1'), { host: '::1', port: null });
+  assert.deepEqual(parseAddress('[::1]:25565'), { host: '::1', port: 25565 });
+  assert.throws(() => parseAddress(''));
+  assert.throws(() => parseAddress('example.com:abc'));
+  assert.equal(flatten({ text: 'hi ', extra: 'world' }), 'hi world');
 });

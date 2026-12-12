@@ -165,9 +165,10 @@ function spawnLater(command, args) {
 // cmd.exe is a console program. Detached from the launcher it opens its own window,
 // and windowsHide does not stop that. wscript is a windowed program and starts cmd hidden.
 function spawnHiddenCmd(script) {
+  if (/[\r\n\0]/.test(String(script))) throw new Error('Некорректный путь к скрипту обновления');
   const vbs = script.replace(/\.cmd$/i, '.vbs');
   const run = `cmd.exe /d /c ""${String(script).replace(/"/g, '""')}""`;
-  fs.writeFileSync(vbs, `CreateObject("Wscript.Shell").Run "${run}", 0, False\r\n`, 'utf8');
+  fs.writeFileSync(vbs, `\uFEFFCreateObject("Wscript.Shell").Run "${run}", 0, False\r\n`, 'utf16le');
   const host = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wscript.exe');
   spawnLater(host, ['//B', '//Nologo', vbs]);
   return vbs;
@@ -196,7 +197,11 @@ async function freshDir(parent, name) {
 }
 
 function batQuote(p) {
-  return String(p).replace(/%/g, '%%');
+  return String(p).replace(/[\r\n\0"]/g, '').replace(/%/g, '%%');
+}
+
+function shQuote(p) {
+  return `'${String(p).replace(/'/g, "'\\''")}'`;
 }
 
 async function canWrite(dir) {
@@ -222,6 +227,7 @@ async function scheduleReplace(file, info) {
     const exe = path.join(install, 'Vanilla++.exe');
     await fsp.writeFile(script, [
       '@echo off',
+      'chcp 65001 >nul',
       'set /a N=0',
       ':wait',
       `tasklist /FI "PID eq ${process.pid}" 2>nul | find "${process.pid}" >nul`,
@@ -257,17 +263,23 @@ async function scheduleReplace(file, info) {
     const current = path.resolve(process.execPath, '..', '..', '..');
     if (!next || !current.endsWith('.app')) throw new Error('Не нашёл приложение в обновлении');
     const script = path.join(os.tmpdir(), `vanilla-plus-update-${process.pid}.sh`);
+    const backup = `${current}.previous-${process.pid}`;
     await fsp.writeFile(script, [
       '#!/bin/sh',
       'sleep 2',
-      `rm -rf ${JSON.stringify(current)}`,
-      `mv ${JSON.stringify(next)} ${JSON.stringify(current)}`,
-      `open ${JSON.stringify(current)}`,
-      `rm -rf ${JSON.stringify(cache)}`,
+      `mv ${shQuote(current)} ${shQuote(backup)} || exit 1`,
+      `if mv ${shQuote(next)} ${shQuote(current)}; then`,
+      `  rm -rf ${shQuote(backup)}`,
+      'else',
+      `  mv ${shQuote(backup)} ${shQuote(current)}`,
+      '  exit 1',
+      'fi',
+      `open ${shQuote(current)}`,
+      `rm -rf ${shQuote(cache)}`,
       'rm -f "$0"',
     ].join('\n'), 'utf8');
     await fsp.chmod(script, 0o755);
-    spawnLater('/bin/sh', ['-c', `nohup /bin/sh ${JSON.stringify(script)} >/dev/null 2>&1 &`]);
+    spawnLater('/bin/sh', ['-c', `nohup /bin/sh ${shQuote(script)} >/dev/null 2>&1 &`]);
     return { restart: true };
   }
 
@@ -277,14 +289,14 @@ async function scheduleReplace(file, info) {
     await fsp.writeFile(script, [
       '#!/bin/sh',
       'sleep 2',
-      `mv ${JSON.stringify(file)} ${JSON.stringify(target)}`,
-      `chmod +x ${JSON.stringify(target)}`,
-      `${JSON.stringify(target)} >/dev/null 2>&1 &`,
-      `rm -rf ${JSON.stringify(cache)}`,
+      `mv ${shQuote(file)} ${shQuote(target)}`,
+      `chmod +x ${shQuote(target)}`,
+      `${shQuote(target)} >/dev/null 2>&1 &`,
+      `rm -rf ${shQuote(cache)}`,
       'rm -f "$0"',
     ].join('\n'), 'utf8');
     await fsp.chmod(script, 0o755);
-    spawnLater('/bin/sh', ['-c', `nohup /bin/sh ${JSON.stringify(script)} >/dev/null 2>&1 &`]);
+    spawnLater('/bin/sh', ['-c', `nohup /bin/sh ${shQuote(script)} >/dev/null 2>&1 &`]);
     return { restart: true };
   }
 
@@ -299,14 +311,14 @@ async function scheduleReplace(file, info) {
     await fsp.writeFile(script, [
       '#!/bin/sh',
       'sleep 2',
-      `cp -a ${JSON.stringify(source)}/. ${JSON.stringify(install)}/`,
-      `chmod +x ${JSON.stringify(exe)}`,
-      `${JSON.stringify(exe)} >/dev/null 2>&1 &`,
-      `rm -rf ${JSON.stringify(cache)}`,
+      `cp -a ${shQuote(source)}/. ${shQuote(install)}/`,
+      `chmod +x ${shQuote(exe)}`,
+      `${shQuote(exe)} >/dev/null 2>&1 &`,
+      `rm -rf ${shQuote(cache)}`,
       'rm -f "$0"',
     ].join('\n'), 'utf8');
     await fsp.chmod(script, 0o755);
-    spawnLater('/bin/sh', ['-c', `nohup /bin/sh ${JSON.stringify(script)} >/dev/null 2>&1 &`]);
+    spawnLater('/bin/sh', ['-c', `nohup /bin/sh ${shQuote(script)} >/dev/null 2>&1 &`]);
     return { restart: true };
   }
 
@@ -314,6 +326,7 @@ async function scheduleReplace(file, info) {
 }
 
 let pending = null;
+let installing = false;
 
 async function check(config, beta) {
   try {
@@ -326,17 +339,23 @@ async function check(config, beta) {
 }
 
 async function install(config, beta, onProgress) {
-  const info = pending || await latest(config, beta);
-  if (!info) throw new Error('Обновление не найдено');
-  if (!info.sha256) throw new Error('У обновления нет контрольной суммы');
-  const dir = path.join(electronApp().getPath('userData'), 'updates');
-  await fsp.mkdir(dir, { recursive: true });
-  await sweep(dir);
-  onProgress?.({ stage: 'download', done: 0, total: info.size || 1, version: info.version });
-  const file = await download(info, dir, p => onProgress?.({ stage: 'download', ...p, version: info.version }));
-  onProgress?.({ stage: 'apply', version: info.version });
-  const result = await scheduleReplace(file, info);
-  return { ...result, version: info.version, file };
+  if (installing) throw new Error('Обновление уже устанавливается');
+  installing = true;
+  try {
+    const info = pending || await latest(config, beta);
+    if (!info) throw new Error('Обновление не найдено');
+    if (!info.sha256) throw new Error('У обновления нет контрольной суммы');
+    const dir = path.join(electronApp().getPath('userData'), 'updates');
+    await fsp.mkdir(dir, { recursive: true });
+    await sweep(dir);
+    onProgress?.({ stage: 'download', done: 0, total: info.size || 1, version: info.version });
+    const file = await download(info, dir, p => onProgress?.({ stage: 'download', ...p, version: info.version }));
+    onProgress?.({ stage: 'apply', version: info.version });
+    const result = await scheduleReplace(file, info);
+    return { ...result, version: info.version, file };
+  } finally {
+    installing = false;
+  }
 }
 
-module.exports = { check, install, repoOf, cmp, downloadHostOk, digestOf, assetFor };
+module.exports = { check, install, repoOf, cmp, downloadHostOk, digestOf, assetFor, batQuote, shQuote, spawnHiddenCmd };

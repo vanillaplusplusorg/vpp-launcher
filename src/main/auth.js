@@ -81,11 +81,17 @@ function xerrMessage(code) {
   return '';
 }
 
-async function formPost(url, fields) {
+function withTimeout(signal, ms = 20000) {
+  const timeout = AbortSignal.timeout(ms);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
+async function formPost(url, fields, { signal } = {}) {
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
     body: new URLSearchParams(fields),
+    signal: withTimeout(signal),
   });
   const data = await readBody(res);
   if (!res.ok) {
@@ -96,11 +102,12 @@ async function formPost(url, fields) {
   return data;
 }
 
-async function jsonPost(url, body, headers) {
+async function jsonPost(url, body, headers, { signal } = {}) {
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(headers || {}) },
     body: JSON.stringify(body),
+    signal: withTimeout(signal),
   });
   const data = await readBody(res);
   if (!res.ok) {
@@ -134,6 +141,7 @@ async function exchangeMicrosoft(msToken) {
   });
   const profileRes = await fetch('https://api.minecraftservices.com/minecraft/profile', {
     headers: { Authorization: `Bearer ${mc.access_token}` },
+    signal: withTimeout(),
   });
   if (profileRes.status === 404 || profileRes.status === 403) {
     throw new Error('На этом аккаунте Microsoft нет Minecraft');
@@ -162,7 +170,7 @@ async function exchangeMicrosoft(msToken) {
 }
 
 async function loginMicrosoft({ signal, onCode } = {}) {
-  const start = await formPost(MS_DEVICE, { client_id: MS_CLIENT, scope: MS_SCOPE });
+  const start = await formPost(MS_DEVICE, { client_id: MS_CLIENT, scope: MS_SCOPE }, { signal });
   onCode?.({
     userCode: start.user_code,
     verificationUri: start.verification_uri || 'https://www.microsoft.com/link',
@@ -177,9 +185,10 @@ async function loginMicrosoft({ signal, onCode } = {}) {
         client_id: MS_CLIENT,
         grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
         device_code: start.device_code,
-      });
+      }, { signal });
       return exchangeMicrosoft(token);
     } catch (e) {
+      if (signal?.aborted) throw Object.assign(new Error('Вход отменён'), { code: 'cancelled' });
       if (e.oauth === 'authorization_pending') continue;
       if (e.oauth === 'slow_down') {
         interval += 5000;
@@ -201,6 +210,7 @@ async function refreshMicrosoft(account) {
   });
   const next = await exchangeMicrosoft(token);
   next.id = account.id;
+  if (!next.refreshToken) next.refreshToken = account.refreshToken;
   return next;
 }
 
@@ -250,7 +260,16 @@ async function refreshEly(account) {
 }
 
 function httpsUrl(url) {
-  return String(url || '').replace(/^http:\/\//i, 'https://');
+  const raw = String(url || '').replace(/^http:\/\//i, 'https://');
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw);
+    const host = parsed.hostname.toLowerCase();
+    const ok = host === 'textures.minecraft.net' || host === 'skinsystem.ely.by' || host.endsWith('.ely.by');
+    return parsed.protocol === 'https:' && ok ? parsed.href : '';
+  } catch {
+    return '';
+  }
 }
 
 function skinFromTextures(value) {
@@ -263,7 +282,7 @@ function skinFromTextures(value) {
 }
 
 async function profileSkin(url) {
-  const res = await fetch(url);
+  const res = await fetch(url, { signal: withTimeout(null, 10000) });
   if (!res.ok) return '';
   const data = await res.json().catch(() => null);
   const prop = (data?.properties || []).find(p => p.name === 'textures');
@@ -310,8 +329,8 @@ function inspectSkin(buf) {
   const { width, height } = img.getSize();
   if (width !== 64 || (height !== 64 && height !== 32)) throw new Error('Скин должен быть PNG 64×64');
   if (height === 32) return 'classic';
-  // Slim leaves the outer column of the right arm empty.
-  const alpha = img.toBitmap()[(16 * width + 47) * 4 + 3];
+  // Slim (3px) arms leave columns x=54..55, y=20..31 transparent.
+  const alpha = img.toBitmap()[(20 * width + 54) * 4 + 3];
   return alpha < 16 ? 'slim' : 'classic';
 }
 
@@ -347,6 +366,7 @@ async function postSkin(account, buf, variant) {
     method: 'POST',
     headers: { Authorization: `Bearer ${account.accessToken}`, Accept: 'application/json' },
     body: form,
+    signal: withTimeout(),
   });
   const data = await readBody(res);
   if (!res.ok) {

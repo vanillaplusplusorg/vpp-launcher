@@ -6,7 +6,7 @@ const MIRROR = 'https://mod.mcimirror.top';
 
 async function request(pathname) {
   try {
-    return await fetchJson(`${MIRROR}/curseforge/v1${pathname}`);
+    return await fetchJson(`${MIRROR}/curseforge/v1${pathname}`, { timeoutMs: 12000 });
   } catch (e) {
     if (e.status === 429) throw new Error('CurseForge просит подождать минуту');
     throw new Error('CurseForge не ответил');

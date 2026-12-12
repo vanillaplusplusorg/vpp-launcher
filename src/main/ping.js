@@ -47,15 +47,34 @@ function mcString(s) {
 }
 
 function parseAddress(address) {
-  const m = /^\[?([^\]]+?)\]?(?::(\d+))?$/.exec(address.trim());
-  return { host: m ? m[1] : address.trim(), port: m && m[2] ? +m[2] : null };
+  const text = String(address || '').trim();
+  if (!text) throw new Error('Некорректный адрес сервера');
+  if (text.startsWith('[')) {
+    const m = /^\[([^\]]+)\](?::(\d+))?$/.exec(text);
+    if (!m) throw new Error('Некорректный адрес сервера');
+    return { host: m[1], port: m[2] != null ? +m[2] : null };
+  }
+  const firstColon = text.indexOf(':');
+  const lastColon = text.lastIndexOf(':');
+  if (firstColon !== lastColon) return { host: text, port: null };
+  if (lastColon >= 0) {
+    const host = text.slice(0, lastColon);
+    const portText = text.slice(lastColon + 1);
+    if (!host || !/^\d+$/.test(portText)) throw new Error('Некорректный адрес сервера');
+    return { host, port: +portText };
+  }
+  return { host: text, port: null };
 }
 
-async function resolve(address) {
+async function resolve(address, timeout = 5000) {
   const { host, port } = parseAddress(address);
-  if (port) return { host, port };
+  if (port !== null) return { host, port };
   try {
-    const [srv] = await dns.resolveSrv(`_minecraft._tcp.${host}`);
+    let timer;
+    const [srv] = await Promise.race([
+      dns.resolveSrv(`_minecraft._tcp.${host}`),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeout); }),
+    ]).finally(() => clearTimeout(timer));
     if (srv) return { host: srv.name, port: srv.port, shownHost: host };
   } catch { /* no SRV record: the plain address */ }
   return { host, port: 25565 };
@@ -65,13 +84,27 @@ function flatten(component) {
   if (component == null) return '';
   if (typeof component === 'string') return component;
   if (Array.isArray(component)) return component.map(flatten).join('');
-  return (component.text || '') + (component.extra || []).map(flatten).join('');
+  const extra = Array.isArray(component.extra) ? component.extra.map(flatten).join('') : flatten(component.extra);
+  return (component.text || '') + extra;
+}
+
+function statusResult(status, latency) {
+  return {
+    latency,
+    online: status.players?.online ?? null,
+    max: status.players?.max ?? null,
+    motd: flatten(status.description).replace(/§./g, '').trim(),
+    version: status.version?.name || '',
+    icon: iconOf(status),
+  };
 }
 
 // Server list ping: what the multiplayer screen shows, players and latency
 async function ping(address, timeout = 5000) {
-  const target = await resolve(address);
+  const started = Date.now();
+  const target = await resolve(address, timeout);
   if (!Number.isInteger(target.port) || target.port < 1 || target.port > 65535) throw new Error('Некорректный порт');
+  const left = Math.max(100, timeout - (Date.now() - started));
   return new Promise((resolvePing, reject) => {
     const socket = net.createConnection({ host: target.host, port: target.port });
     let buffer = Buffer.alloc(0), status = null, sentAt = 0, done = false;
@@ -82,7 +115,7 @@ async function ping(address, timeout = 5000) {
       socket.destroy();
       if (err) reject(err); else resolvePing(value);
     };
-    const timer = setTimeout(() => finish(new Error('нет ответа')), timeout);
+    const timer = setTimeout(() => finish(new Error('нет ответа')), left);
     socket.on('error', e => finish(e));
     socket.on('connect', () => {
       const port = Buffer.alloc(2);
@@ -111,14 +144,7 @@ async function ping(address, timeout = 5000) {
             sentAt = Date.now();
             socket.write(packet(0x01, payload));
           } else if (status && id.value === 0x01) {
-            finish(null, {
-              latency: Date.now() - sentAt,
-              online: status.players?.online ?? null,
-              max: status.players?.max ?? null,
-              motd: flatten(status.description).replace(/§./g, '').trim(),
-              version: status.version?.name || '',
-              icon: iconOf(status),
-            });
+            finish(null, statusResult(status, Date.now() - sentAt));
             return;
           }
         }
@@ -127,7 +153,7 @@ async function ping(address, timeout = 5000) {
       }
     });
     socket.on('close', () => {
-      if (status) finish(null, { latency: null, online: status.players?.online ?? null, max: status.players?.max ?? null, motd: '', version: status.version?.name || '', icon: iconOf(status) });
+      if (status) finish(null, statusResult(status, null));
       else finish(new Error('соединение закрыто'));
     });
   });
@@ -140,4 +166,4 @@ function iconOf(status) {
   return icon;
 }
 
-module.exports = { ping, parseAddress, iconOf, readVarint, statusOf };
+module.exports = { ping, parseAddress, flatten, iconOf, readVarint, statusOf };

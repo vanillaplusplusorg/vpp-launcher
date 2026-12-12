@@ -20,7 +20,7 @@
   }
 
   $('#min').onclick = () => api.minimize();
-  $('#close').onclick = () => api.close();
+  $('#close').onclick = () => { if (!busy) api.close(); };
   $('#cancel').onclick = () => {
     if (!busy) api.close();
   };
@@ -31,10 +31,18 @@
   };
 
   $('#install').onclick = async () => {
-    if (busy) {
-      if (installedExe) await api.launch();
+    if (installedExe) {
+      $('#install').disabled = true;
+      $('#err').textContent = '';
+      try {
+        await api.launch();
+      } catch (e) {
+        $('#err').textContent = e.message;
+        $('#install').disabled = false;
+      }
       return;
     }
+    if (busy) return;
     const dir = $('#dir').value.trim();
     if (!dir) {
       $('#err').textContent = 'Укажите папку установки';
@@ -55,6 +63,7 @@
         startMenu: $('#startMenu').checked,
       });
       installedExe = result.exe;
+      busy = false;
       $('#fill').style.width = '100%';
       $('#progText').textContent = 'Установка завершена';
       $('#installLabel').textContent = 'Запустить';

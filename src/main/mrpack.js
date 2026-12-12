@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('crypto');
 const fsp = require('fs/promises');
 const { constants } = require('fs');
 const path = require('path');
@@ -14,6 +15,12 @@ const curseforge = require('./curseforge');
 const STATE_FILE = 'launcher/pack.json';
 const validVersionId = id => typeof id === 'string' && /^[\w-]{1,64}$/.test(id);
 const isGameSetting = rel => /^(?:options\.txt$|config\/)/i.test(rel);
+const isModJar = rel => /^mods\/[^/]+\.jar$/i.test(rel);
+
+function modrinthProjectFromUrl(url) {
+  const m = /^https:\/\/cdn\.modrinth\.com\/data\/([\w-]+)\/versions\//i.exec(String(url || ''));
+  return m ? m[1] : '';
+}
 
 function projectId(config) {
   const id = String(config?.pack?.modrinthProject || '').trim();
@@ -132,7 +139,7 @@ async function readIndexFromMrpack(mrpackPath) {
 // GNU tar (the `tar` on Arch and most Linux) cannot read a zip, and an .mrpack is a zip.
 // Read the two override folders ourselves. client-overrides is applied second, so it wins.
 // Files land in the game folder only after every entry has been read.
-async function applyOverrides(mrpackPath, root, { preserveSettings = false } = {}) {
+async function applyOverrides(mrpackPath, root, { preserveSettings = false, preservedModIds = null } = {}) {
   const zip = await openZip(mrpackPath);
   const staging = path.join(root, 'launcher', 'mrpack-staging');
   await fsp.rm(staging, { recursive: true, force: true });
@@ -163,11 +170,16 @@ async function applyOverrides(mrpackPath, root, { preserveSettings = false } = {
       }
     }
     for (const rel of applied) {
+      const staged = path.join(staging, ...rel.split('/'));
+      if (preservedModIds?.size && isModJar(rel)) {
+        const mod = await readModInfo(staged, { withIcon: false }).catch(() => null);
+        if (typeof mod?.info?.id === 'string' && preservedModIds.has(mod.info.id)) continue;
+      }
       const dest = path.join(root, ...rel.split('/'));
       await fsp.mkdir(path.dirname(dest), { recursive: true });
       const exclusive = preserveSettings && isGameSetting(rel);
       try {
-        await fsp.copyFile(path.join(staging, ...rel.split('/')), dest, exclusive ? constants.COPYFILE_EXCL : 0);
+        await fsp.copyFile(staged, dest, exclusive ? constants.COPYFILE_EXCL : 0);
       } catch (e) {
         if (!exclusive || e.code !== 'EEXIST') throw e;
       }
@@ -184,6 +196,48 @@ function depsFromIndex(index) {
   if (d.minecraft) out.minecraft = String(d.minecraft);
   if (d['fabric-loader']) out.fabricLoader = String(d['fabric-loader']);
   return out;
+}
+
+async function inspectPreservedMods(root, prevPathsLower, mc, verification) {
+  const dir = mods.modsDir(root);
+  let entries = [];
+  try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch (e) {
+    if (e.code === 'ENOENT') return { preserved: new Set(), packModIds: new Map() };
+    throw e;
+  }
+  const readOnlyVerify = verification ? { root: verification.root, known: verification.known, files: Object.create(null) } : null;
+  const packEnabled = new Set();
+  const packDisabled = new Set();
+  const userEnabled = new Set();
+  const userDisabled = new Set();
+  const packModIds = new Map();
+  for (const entry of entries) {
+    if (!entry.isFile() || !/\.jar(\.disabled)?$/i.test(entry.name)) continue;
+    const disabled = /\.disabled$/i.test(entry.name);
+    const base = disabled ? entry.name.slice(0, -9) : entry.name;
+    const relLower = `mods/${base.toLowerCase()}`;
+    const full = path.join(dir, entry.name);
+    const mod = await readModInfo(full, { withIcon: false }).catch(() => null);
+    const id = typeof mod?.info?.id === 'string' ? mod.info.id : '';
+    if (!id) continue;
+    const expectedSha1 = prevPathsLower.get(relLower);
+    const isPrevPack = expectedSha1 !== undefined
+      && (!/^[\da-f]{40}$/i.test(expectedSha1) || await fileMatches(full, expectedSha1, null, readOnlyVerify));
+    if (isPrevPack) {
+      packModIds.set(relLower, id);
+      (disabled ? packDisabled : packEnabled).add(id);
+    } else if (!mods.minecraftIncompatible(mod.info.depends?.minecraft, mc)) {
+      (disabled ? userDisabled : userEnabled).add(id);
+    }
+  }
+  const preserved = new Set();
+  for (const id of userEnabled) {
+    if (!packEnabled.has(id)) preserved.add(id);
+  }
+  for (const id of userDisabled) {
+    if (!packEnabled.has(id) && !packDisabled.has(id)) preserved.add(id);
+  }
+  return { preserved, packModIds };
 }
 
 // Prefer managed mods over user copies with the same Fabric ID.
@@ -286,9 +340,24 @@ async function installIndex(root, mrpackPath, {
   });
   const wanted = indexFiles.filter(f => f.sha1 && f.downloads.length);
 
+  const deps = depsFromIndex(index);
   const prevPaths = new Map();
+  const prevPathsLower = new Map();
+  const fileModIds = new Map();
+  const projectModIds = new Map();
   for (const file of previous?.files || []) {
-    try { prevPaths.set(safeRel(file.path), file.sha1); } catch { /* skip unsafe paths */ }
+    try {
+      const rel = safeRel(file.path);
+      const relLower = rel.toLowerCase();
+      prevPaths.set(rel, file.sha1);
+      prevPathsLower.set(relLower, file.sha1 || '');
+      if (typeof file.modId === 'string' && file.modId) {
+        fileModIds.set(relLower, file.modId);
+        if (typeof file.projectId === 'string' && file.projectId) {
+          projectModIds.set(file.projectId, file.modId);
+        }
+      }
+    } catch { /* skip unsafe paths */ }
   }
   // Recover index paths omitted by older pack.json files from the cached mrpack.
   if (validVersionId(previous?.versionId) && !previous?.verified) {
@@ -296,16 +365,51 @@ async function installIndex(root, mrpackPath, {
       const oldPack = path.join(root, 'launcher', 'mrpack', `${previous.versionId}.mrpack`);
       const oldIndex = await readIndexFromMrpack(oldPack);
       for (const f of oldIndex.files.filter(clientWanted)) {
-        try { prevPaths.set(safeRel(f.path), f.hashes?.sha1); } catch { /* skip unsafe paths */ }
+        try {
+          const rel = safeRel(f.path);
+          prevPaths.set(rel, f.hashes?.sha1);
+          prevPathsLower.set(rel.toLowerCase(), f.hashes?.sha1 || '');
+        } catch { /* skip unsafe paths */ }
       }
     } catch { /* no cached mrpack for that version */ }
+  }
+  for (const old of previous?.overrides || []) {
+    let rel;
+    try { rel = safeRel(old); } catch { continue; }
+    if (isModJar(rel) && !prevPathsLower.has(rel.toLowerCase())) prevPathsLower.set(rel.toLowerCase(), '');
+  }
+  let preservedModIds = new Set();
+  if (previous) {
+    const inspected = await inspectPreservedMods(root, prevPathsLower, deps.minecraft, verification);
+    preservedModIds = inspected.preserved;
+    for (const [relLower, id] of inspected.packModIds) {
+      if (!fileModIds.has(relLower)) fileModIds.set(relLower, id);
+    }
   }
   const missing = [];
   for (const file of wanted) {
     signal?.throwIfAborted();
     const abs = path.join(root, ...file.path.split('/'));
-    if (!await haveFile(abs, file.sha1, file.size, verification)) missing.push(file);
+    const relLower = file.path.toLowerCase();
+    if (await haveFile(abs, file.sha1, file.size, verification)) {
+      if (isModJar(file.path) && !fileModIds.has(relLower)) {
+        const diskPath = await exists(abs) ? abs : `${abs}.disabled`;
+        const mod = await readModInfo(diskPath, { withIcon: false }).catch(() => null);
+        if (typeof mod?.info?.id === 'string' && mod.info.id) fileModIds.set(relLower, mod.info.id);
+      }
+      continue;
+    }
+    if (preservedModIds.size && isModJar(file.path)) {
+      const proj = modrinthProjectFromUrl(file.downloads[0]);
+      const knownId = fileModIds.get(relLower) || (proj ? projectModIds.get(proj) : '');
+      if (knownId && preservedModIds.has(knownId)) {
+        fileModIds.set(relLower, knownId);
+        continue;
+      }
+    }
+    missing.push(file);
   }
+  const installed = [];
 
   if (missing.length) {
     const total = missing.reduce((s, f) => s + (f.size || 0), 0) || missing.length;
@@ -315,11 +419,15 @@ async function installIndex(root, mrpackPath, {
     for (const file of missing) {
       if (signal?.aborted) throw Object.assign(new Error('Отменено'), { name: 'AbortError' });
       const abs = path.join(root, ...file.path.split('/'));
-      await downloadFile(file.downloads[0], abs, {
-        sha1: file.sha1,
-        size: file.size || undefined,
-        signal,
-        attempts: 3,
+      const modJar = isModJar(file.path);
+      const stageMod = modJar && preservedModIds.size > 0;
+      const dest = stageMod ? path.join(mods.modsDir(root), `.pack-${crypto.randomUUID()}.tmp`) : abs;
+      try {
+        await downloadFile(file.downloads[0], dest, {
+          sha1: file.sha1,
+          size: file.size || undefined,
+          signal,
+          attempts: 3,
         onBytes: n => {
           done += n;
           stage(`${label} · ${files + 1} из ${missing.length}`, {
@@ -329,7 +437,24 @@ async function installIndex(root, mrpackPath, {
             count: missing.length,
           });
         },
-      });
+        });
+        if (modJar) {
+          const mod = await readModInfo(dest, { withIcon: false }).catch(() => null);
+          const modId = typeof mod?.info?.id === 'string' ? mod.info.id : '';
+          if (modId) fileModIds.set(file.path.toLowerCase(), modId);
+          if (stageMod && modId && preservedModIds.has(modId)) {
+            await fsp.rm(dest, { force: true }).catch(() => {});
+          } else {
+            if (stageMod) await fsp.rename(dest, abs);
+            installed.push(file);
+          }
+        } else {
+          installed.push(file);
+        }
+      } catch (e) {
+        if (stageMod) await fsp.rm(dest, { force: true }).catch(() => {});
+        throw e;
+      }
       files++;
       stage(`${label} · ${files} из ${missing.length}`, {
         done: total ? Math.min(done, total) : files,
@@ -343,7 +468,7 @@ async function installIndex(root, mrpackPath, {
   signal?.throwIfAborted();
   stage('Применяем конфиги сборки…');
   const overrides = applyPackOverrides
-    ? await applyOverrides(mrpackPath, root, { preserveSettings })
+    ? await applyOverrides(mrpackPath, root, { preserveSettings, preservedModIds })
     : (previous?.overrides || []);
   const nextPaths = new Set([...indexFiles.map(f => f.path), ...overrides]);
   const keep = new Set(Array.from(nextPaths, rel => rel.toLowerCase()));
@@ -365,7 +490,6 @@ async function installIndex(root, mrpackPath, {
     }
   }
 
-  const deps = depsFromIndex(index);
   let swept = [];
   if (sweepMods && /^\d+\.\d+(?:\.\d+)?$/.test(deps.minecraft || '')) {
     swept = await sweepIncompatible(root, deps.minecraft, nextPaths);
@@ -374,7 +498,7 @@ async function installIndex(root, mrpackPath, {
     }
   }
 
-  return { index, indexFiles, wanted, missing, overrides, swept, deps };
+  return { index, indexFiles, wanted, missing: installed, overrides, swept, deps, fileModIds };
 }
 
 async function installJarZip(root, archive, mc) {
@@ -544,14 +668,21 @@ async function sync(root, config, { signal, report } = {}) {
     label: 'Обновляем моды',
     report: (text, extra) => stage(text, extra),
   });
-  const { indexFiles, missing, overrides, swept, deps } = applied;
+  const { indexFiles, missing, overrides, swept, deps, fileModIds } = applied;
   const state = {
     project,
     versionId,
     versionNumber,
     name: version.name || versionNumber,
     // Record all index paths so future updates can clean up obsolete files.
-    files: indexFiles.map(({ path, sha1 }) => ({ path, sha1 })),
+    files: indexFiles.map(({ path: p, sha1, downloads }) => {
+      const entry = { path: p, sha1 };
+      const modId = fileModIds.get(p.toLowerCase());
+      if (modId) entry.modId = modId;
+      const proj = modrinthProjectFromUrl(downloads?.[0]);
+      if (proj) entry.projectId = proj;
+      return entry;
+    }),
     overrides,
     verified: verification.files,
     lastSweep: versionId,

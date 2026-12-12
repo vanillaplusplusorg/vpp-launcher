@@ -56,7 +56,10 @@ async function prepare({ root, config, settings, account, signal, report }) {
     if (n % 200 === 0 || n === total) stage('check', 'Проверка файлов', { done: n, total });
   });
   if (missing.length) await downloader.run(missing);
-  if (runtime) await java.markExecutable(runtime.executables);
+  if (runtime) {
+    await java.createLinks(runtime.home, runtime.links);
+    await java.markExecutable(runtime.executables);
+  }
   if (fabricApi) await removeStale(path.dirname(fabricApi.file), [path.basename(fabricApi.file), path.basename(fabricApi.file) + '.sha1']);
 
   return {

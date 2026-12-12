@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('crypto');
 const fsp = require('fs/promises');
 const path = require('path');
 const { openZip, readEntry } = require('./zip');
@@ -49,9 +50,14 @@ async function writeLine(file, key, value, sep) {
     ? text.replace(re, line)
     : (text && !text.endsWith('\n') ? text + '\n' : text) + line + '\n';
   await fsp.mkdir(path.dirname(file), { recursive: true });
-  const tmp = file + '.tmp';
-  await fsp.writeFile(tmp, next, 'utf8');
-  await fsp.rename(tmp, file);
+  const tmp = `${file}.${crypto.randomUUID()}.tmp`;
+  try {
+    await fsp.writeFile(tmp, next, 'utf8');
+    await fsp.rename(tmp, file);
+  } catch (e) {
+    await fsp.rm(tmp, { force: true }).catch(() => {});
+    throw e;
+  }
 }
 
 async function packMeta(file, isDir) {
@@ -131,8 +137,16 @@ async function place(root, kind, source, filename, { enable = true } = {}) {
   const dir = contentDir(root, kind);
   await fsp.mkdir(dir, { recursive: true });
   const dest = path.join(dir, name);
-  await fsp.rm(dest, { force: true });
-  await fsp.copyFile(source, dest);
+  if (path.resolve(source) !== path.resolve(dest)) {
+    const tmp = path.join(dir, `.${name}.${crypto.randomUUID()}.tmp`);
+    try {
+      await fsp.copyFile(source, tmp);
+      await fsp.rename(tmp, dest);
+    } catch (e) {
+      await fsp.rm(tmp, { force: true }).catch(() => {});
+      throw e;
+    }
+  }
   if (enable) await setOn(root, kind, name, true);
   return name;
 }

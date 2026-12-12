@@ -92,7 +92,17 @@
       el.style.backgroundImage = `${stock}, ${stock}`;
     };
     // Mojang skin CDN is often http:// — CSP only allows https:
-    const src = skinUrl ? String(skinUrl).replace(/^http:\/\//i, 'https://') : '';
+    const rawSrc = skinUrl ? String(skinUrl).replace(/^http:\/\//i, 'https://') : '';
+    let src = '';
+    if (rawSrc) {
+      try {
+        const parsed = new URL(rawSrc);
+        const host = parsed.hostname.toLowerCase();
+        if (parsed.protocol === 'https:' && (host === 'textures.minecraft.net' || host === 'skinsystem.ely.by' || host.endsWith('.ely.by'))) {
+          src = parsed.href;
+        }
+      } catch { /* ignore invalid skin url */ }
+    }
     if (!src) {
       el.dataset.skin = '';
       applyStock();
@@ -103,7 +113,7 @@
     const img = new Image();
     img.onload = () => {
       if (el.dataset.skin !== src) return;
-      const url = `url("${src.replace(/"/g, '')}")`;
+      const url = `url("${src.replace(/["\\\r\n]/g, '')}")`;
       const classic = img.naturalHeight * 2 <= img.naturalWidth;
       el.dataset.classic = classic ? '1' : '';
       if (classic) {
@@ -405,8 +415,11 @@
       const k = 1 - Math.exp(-3.2 * dt);
       curX += (aimX - curX) * k;
       curY += (aimY - curY) * k;
-      world.style.transform = `translate(${(-curX * 14).toFixed(2)}px, ${(-curY * 9).toFixed(2)}px) scale(1.03)`;
-      drawPano();
+      if (picked === 'custom') {
+        world.style.transform = `translate(${(-curX * 14).toFixed(2)}px, ${(-curY * 9).toFixed(2)}px) scale(1.03)`;
+      } else {
+        drawPano();
+      }
       if (state.settings.particles !== false) drawParticles(dt);
     }
     requestAnimationFrame(frame);
@@ -439,6 +452,7 @@
       p.classList.toggle('on', on);
     });
     win.classList.toggle('paned', page !== 'home');
+    $$('.page.on .segmented').forEach(placeSeg);
     if (page === 'mods' || page === 'packs' || page === 'shaders') showShelf(page);
     if (page === 'home') pingServers();
     if (page === 'settings') readMemory();
@@ -463,18 +477,21 @@
   async function action(name) {
     try {
       switch (name) {
-        case 'folder': await api.open.path('root'); break;
-        case 'folder-mods': await api.open.path('mods'); break;
-        case 'folder-packs': await api.open.path('resourcepacks'); break;
-        case 'folder-shaders': await api.open.path('shaderpacks'); break;
-        case 'folder-logs': await api.open.path('logs'); break;
+        case 'folder': { const err = await api.open.path('root'); if (err) throw new Error(err); break; }
+        case 'folder-mods': { const err = await api.open.path('mods'); if (err) throw new Error(err); break; }
+        case 'folder-packs': { const err = await api.open.path('resourcepacks'); if (err) throw new Error(err); break; }
+        case 'folder-shaders': { const err = await api.open.path('shaderpacks'); if (err) throw new Error(err); break; }
+        case 'folder-logs': { const err = await api.open.path('logs'); if (err) throw new Error(err); break; }
         case 'folder-screenshots': {
           const error = await api.open.path('screenshots');
           if (error) throw new Error(error);
           break;
         }
         case 'min': await api.window.minimize(); break;
-        case 'close': await api.window.close(); break;
+        case 'close':
+          if (Object.keys(pending).length) await save({}, true);
+          await api.window.close();
+          break;
       }
     } catch (e) {
       toast('warn', e.message, 'warn');
@@ -833,11 +850,12 @@
     const pictures = files.filter(isImage), rest = files.filter(f => !isImage(f));
     if (pictures.length) loadBackground(api.pathOf(pictures[0]));
     if (rest.length) {
+      const startPage = state.page;
       const jars = rest.filter(f => /\.jar$/i.test(f.name));
-      const packs = rest.filter(f => /\.mrpack$/i.test(f.name) || (state.page === 'mods' && /\.zip$/i.test(f.name)));
+      const packs = rest.filter(f => /\.mrpack$/i.test(f.name) || (startPage === 'mods' && /\.zip$/i.test(f.name)));
       const zips = rest.filter(f => /\.zip$/i.test(f.name) && !packs.includes(f));
       if (jars.length && !packs.length) {
-      show('mods');
+        show('mods');
         setTimeout(() => addFiles(jars.map(f => api.pathOf(f)).filter(Boolean)), 250);
       }
       if (packs.length) {
@@ -846,7 +864,7 @@
         setTimeout(() => addDropped(paths), 250);
       }
       if (zips.length) {
-        const page = state.page === 'shaders' ? 'shaders' : 'packs';
+        const page = startPage === 'shaders' ? 'shaders' : 'packs';
         show(page);
         setTimeout(() => addLocal(page, zips.map(f => api.pathOf(f)).filter(Boolean)), 250);
       }
@@ -949,7 +967,7 @@
 
   // ------------------------------------------------------------------ logs
 
-  const logState = { id: 'game', text: '', filter: '', timer: 0, stickBottom: true };
+  const logState = { id: 'game', text: '', filter: '', seq: 0, lines: 0, stickBottom: true };
   const LOG_META = {
     game: 'Лог игры · latest.log',
     output: 'Консоль Java · game-output.log',
@@ -962,15 +980,15 @@
       const isHead = /^\s*(?:Caused by:|Exception|Error|java\.[a-zA-Z0-9_.]*(?:Exception|Error))/i.test(line);
       return `<span class="log-line stack${isHead ? ' stack-head' : ''}">${esc(line)}</span>`;
     }
-    const mc = line.match(/^\[(\d{2}:\d{2}:\d{2})\]\s+\[([^/\]]+)\/(INFO|WARN|ERROR|FATAL|DEBUG|TRACE)\]:?\s*(.*)$/i);
-    if (mc) {
-      const level = mc[3].toLowerCase();
-      return `<span class="log-line level-${level}"><span class="t">[${esc(mc[1])}]</span> [<span class="th">${esc(mc[2])}</span>/<span class="lv lv-${level}">${esc(mc[3].toUpperCase())}</span>]${mc[4] ? `: <span class="msg">${esc(mc[4])}</span>` : ''}</span>`;
-    }
     const mc2 = line.match(/^\[(\d{2}:\d{2}:\d{2})\]\s+\[([^/\]]+)\/(INFO|WARN|ERROR|FATAL|DEBUG|TRACE)\]\s+(\([^)]*\))\s*(.*)$/i);
     if (mc2) {
       const level = mc2[3].toLowerCase();
       return `<span class="log-line level-${level}"><span class="t">[${esc(mc2[1])}]</span> [<span class="th">${esc(mc2[2])}</span>/<span class="lv lv-${level}">${esc(mc2[3].toUpperCase())}</span>] <span class="th">${esc(mc2[4])}</span> <span class="msg">${esc(mc2[5])}</span></span>`;
+    }
+    const mc = line.match(/^\[(\d{2}:\d{2}:\d{2})\]\s+\[([^/\]]+)\/(INFO|WARN|ERROR|FATAL|DEBUG|TRACE)\]:?\s*(.*)$/i);
+    if (mc) {
+      const level = mc[3].toLowerCase();
+      return `<span class="log-line level-${level}"><span class="t">[${esc(mc[1])}]</span> [<span class="th">${esc(mc[2])}</span>/<span class="lv lv-${level}">${esc(mc[3].toUpperCase())}</span>]${mc[4] ? `: <span class="msg">${esc(mc[4])}</span>` : ''}</span>`;
     }
     const iso = line.match(/^\[(\d{4}-\d{2}-\d{2}T[^\]]+)\]\s*(.*)$/);
     if (iso) {
@@ -1006,12 +1024,16 @@
       ? `<div class="log-empty" style="padding:8px 0 12px">Показаны последние ${maxPaint} из ${matched.length}</div>`
       : '';
     view.innerHTML = head + paint.map(colorizeLogLine).join('');
+    logState.lines = paint.length;
     if (logState.stickBottom || nearBottom) view.scrollTop = view.scrollHeight;
   }
 
   async function loadLogs({ quiet } = {}) {
+    const seq = ++logState.seq;
+    const requested = logState.id;
     try {
-      const data = await api.logs.follow(logState.id);
+      const data = await api.logs.follow(requested);
+      if (seq !== logState.seq || state.page !== 'logs' || logState.id !== requested) return;
       const same = quiet && data.id === logState.id && (data.text || '') === logState.text;
       logState.id = data.id;
       logState.text = data.text || '';
@@ -1025,6 +1047,7 @@
       $('#logMeta').innerHTML = `<svg class="ic"><use href="#i-log"/></svg><span>${esc(bits.join(' · '))}</span>`;
       renderLogView();
     } catch (e) {
+      if (seq !== logState.seq) return;
       if (!quiet) status('logs', 'warn', e.message, 'warn');
       $('#logView').innerHTML = `<div class="log-empty">${esc(e.message)}</div>`;
     }
@@ -1037,13 +1060,18 @@
     }
     const lines = text.split('\n');
     if (text.endsWith('\n')) lines.pop();
+    if (!lines.length) return;
     const view = $('#logView');
-    if (view.querySelectorAll('.log-line').length + lines.length > 2500) {
-      renderLogView();
-      return;
+    if (view.querySelector('.log-empty')) {
+      view.innerHTML = '';
+      logState.lines = 0;
     }
-    if (view.querySelector('.log-empty')) view.innerHTML = '';
     view.insertAdjacentHTML('beforeend', lines.map(colorizeLogLine).join(''));
+    logState.lines += lines.length;
+    while (logState.lines > 2500 && view.firstElementChild) {
+      view.firstElementChild.remove();
+      logState.lines -= 1;
+    }
     if (logState.stickBottom) view.scrollTop = view.scrollHeight;
   }
 
@@ -1072,25 +1100,25 @@
     }
   });
   $('#logCopy').addEventListener('click', async () => {
+    const q = logState.filter.trim().toLowerCase();
+    const lines = logState.text ? logState.text.split('\n') : [];
+    const textToCopy = q ? lines.filter(line => line.toLowerCase().includes(q)).join('\n') : (logState.text || '');
+    if (!textToCopy) {
+      status('logs', 'warn', 'Лог пуст', 'warn');
+      return;
+    }
     try {
-      const q = logState.filter.trim().toLowerCase();
-      const lines = logState.text ? logState.text.split('\n') : [];
-      const textToCopy = q ? lines.filter(line => line.toLowerCase().includes(q)).join('\n') : (logState.text || '');
-      if (!textToCopy) {
-        status('logs', 'warn', 'Лог пуст', 'warn');
-        return;
-      }
       await navigator.clipboard.writeText(textToCopy);
       status('logs', 'check', q ? 'Отфильтрованные строки скопированы' : 'Лог скопирован в буфер', 'good');
     } catch {
       try {
         const ta = document.createElement('textarea');
-        ta.value = logState.text || '';
+        ta.value = textToCopy;
         document.body.appendChild(ta);
         ta.select();
         document.execCommand('copy');
         ta.remove();
-        status('logs', 'check', 'Лог скопирован в буфер', 'good');
+        status('logs', 'check', q ? 'Отфильтрованные строки скопированы' : 'Лог скопирован в буфер', 'good');
       } catch (e) {
         status('logs', 'warn', 'Не удалось скопировать', 'warn');
       }
@@ -1107,7 +1135,12 @@
       renderLogView();
       return;
     }
-    logState.text += payload.text;
+    const sep = logState.text && !logState.text.endsWith('\n') && !payload.text.startsWith('\n') ? '\n' : '';
+    logState.text += sep + payload.text;
+    if (logState.text.length > 700 * 1024) {
+      const cut = logState.text.indexOf('\n', logState.text.length - 512 * 1024);
+      if (cut >= 0) logState.text = logState.text.slice(cut + 1);
+    }
     appendLogChunk(payload.text);
   });
   addEventListener('focus', () => { if (state.page === 'logs') loadLogs({ quiet: true }); });
@@ -1120,9 +1153,9 @@
     shaders: { source: 'installed', hits: [], total: 0, category: '', seq: 0, timer: 0, loading: false },
   };
   const SHELF = {
-    mods: { kind: 'mod', list: '#modList', search: '#modSearch', source: '#modSource', words: ['мод', 'мода', 'модов'], placeholder: 'Поиск по модам' },
-    packs: { kind: 'resourcepack', list: '#packList', search: '#packSearch', source: '#packSource', words: ['ресурспак', 'ресурспака', 'ресурспаков'], placeholder: 'Поиск по ресурспакам' },
-    shaders: { kind: 'shader', list: '#shaderList', search: '#shaderSearch', source: '#shaderSource', words: ['шейдер', 'шейдера', 'шейдеров'], placeholder: 'Поиск по шейдерам' },
+    mods: { kind: 'mod', list: '#modList', search: '#modSearch', source: '#modSource', placeholder: 'Поиск по модам' },
+    packs: { kind: 'resourcepack', list: '#packList', search: '#packSearch', source: '#packSource', placeholder: 'Поиск по ресурспакам' },
+    shaders: { kind: 'shader', list: '#shaderList', search: '#shaderSearch', source: '#shaderSource', placeholder: 'Поиск по шейдерам' },
   };
   const stateKey = { packs: 'packs', shaders: 'shaders' };
 
@@ -1142,13 +1175,12 @@
 
   function catalogIcon(hit) {
     const letters = hit.name.replace(/[^A-Za-zА-Яа-я0-9 ]/g, '').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
-    const h = hueOf(hit.name);
     const img = /^https:\/\//.test(hit.icon) ? `<img src="${esc(hit.icon)}" alt="">` : '';
     return `<span class="row-icon web">${esc(letters)}${img}</span>`;
   }
 
   function wireIcons(root) {
-    $$('img', root).forEach(img => img.addEventListener('error', () => img.remove()));
+    $$('img', root).forEach(img => img.addEventListener('error', () => img.remove(), { once: true }));
   }
 
   function remoteRow(hit) {
@@ -1179,12 +1211,17 @@
       list.innerHTML = '<div class="list-empty">Ничего не нашлось для этой версии Minecraft</div>';
       return;
     }
-    for (const hit of shelf.hits.slice(from || 0)) list.appendChild(remoteRow(hit));
-    wireIcons(list);
+    for (const hit of shelf.hits.slice(from || 0)) {
+      const row = remoteRow(hit);
+      wireIcons(row);
+      list.appendChild(row);
+    }
   }
 
   async function runSearch(page, append) {
     const shelf = shelves[page];
+    clearTimeout(shelf.timer);
+    if (shelf.source === 'installed') return;
     const spec = SHELF[page];
     if (append && (shelf.loading || shelf.hits.length >= shelf.total)) return;
     const seq = append ? shelf.seq : ++shelf.seq;
@@ -1202,7 +1239,7 @@
         append ? shelf.hits.length : 0,
         page === 'mods' ? shelf.category : '',
       );
-      if (seq !== shelf.seq) return;
+      if (seq !== shelf.seq || shelf.source === 'installed') return;
       const hits = pageResult.hits || [];
       if (append && !hits.length) {
         shelf.total = shelf.hits.length;
@@ -1217,7 +1254,7 @@
         await runSearch(page, true);
       }
     } catch (e) {
-      if (seq !== shelf.seq) return;
+      if (seq !== shelf.seq || shelf.source === 'installed') return;
       if (!append) list.innerHTML = '<div class="list-empty">Поиск не удался</div>';
       status(page, 'warn', e.message, 'warn');
     } finally {
@@ -1234,6 +1271,9 @@
   function setShelfSource(page, source) {
     closePreview();
     const shelf = shelves[page];
+    clearTimeout(shelf.timer);
+    shelf.seq++;
+    shelf.loading = false;
     shelf.source = source;
     const spec = SHELF[page];
     $(`.page[data-page="${page}"]`).classList.toggle('browsing', source !== 'installed');
@@ -1287,12 +1327,14 @@
 
   async function installHit(page, hit, button, versionId) {
     const idle = versionId ? 'Скачать выбранную версию' : (hit.installed ? 'Обновить' : 'Скачать');
+    const isPreviewBtn = button === $('#previewInstall');
+    const sameButton = () => !isPreviewBtn || (previewState.hit?.id === hit.id && previewState.page === page);
     button.disabled = true;
     button.textContent = 'Скачиваем';
     try {
       const result = await api.catalog.install(hit.source, SHELF[page].kind, hit.id, versionId || undefined);
       hit.installed = true;
-      button.textContent = 'Готово';
+      if (sameButton()) button.textContent = 'Готово';
       const extra = (result.extra || []).slice(0, 3);
       let text = `«${result.name || hit.name}» скачан`;
       if (result.iris) {
@@ -1311,8 +1353,10 @@
       if (page === 'mods' || result.iris || extra.length) await refreshMods();
       if (page !== 'mods') await refreshShelf(page);
     } catch (e) {
-      button.disabled = false;
-      button.textContent = idle;
+      if (sameButton()) {
+        button.disabled = false;
+        button.textContent = idle;
+      }
       status(page, 'warn', e.message, 'warn');
     }
   }
@@ -2030,7 +2074,7 @@
     }
     ramInfo();
   }
-  setInterval(() => { if (state.page === 'settings') readMemory(); }, 4000);
+  setInterval(() => { if (state.page === 'settings' && !document.hidden) readMemory(); }, 4000);
 
   // ------------------------------------------------------------------ switches, inputs, segmented, theme
 
@@ -2040,15 +2084,23 @@
     fullscreen: on => on ? 'Игра запустится на весь экран' : 'Игра запустится в окне',
     autoAccent: on => on ? 'Цвет подбирается под фон' : 'Ручной выбор цвета',
     beta: on => on ? 'Будут ставиться пре-релизы лаунчера' : 'Только обычные версии лаунчера',
+    packAutoUpdate: on => on ? 'Сборка обновляется перед запуском' : 'Автообновление сборки выключено',
     analytics: on => on ? 'Спасибо! Анонимная статистика будет отправляться' : 'Статистика не отправляется',
     discreteGpu: on => on ? 'Игра пойдёт на дискретной видеокарте' : 'Выбором видеокарты управляет Windows',
   };
 
   function setSwitch(key, on) {
     const sw = $(`.switch[data-key="${key}"]`);
-    if (sw) sw.classList.toggle('on', on);
+    if (sw) {
+      sw.classList.toggle('on', on);
+      if (sw.hasAttribute('aria-checked')) sw.setAttribute('aria-checked', String(on));
+    }
     if (key === 'bundledJava') $('#javaPathRow').classList.toggle('shut', on);
     if (key === 'particles') canvas.classList.toggle('off', !on);
+    if (key === 'packAutoUpdate') {
+      state.settings.packAutoUpdate = on;
+      if (boot?.pack) showPack(boot.pack);
+    }
     if (key === 'autoAccent') {
       state.settings.autoAccent = on;
       if (on && picked) applyBackgroundAccent(picked, true);
@@ -2061,6 +2113,14 @@
     setSwitch(key, on);
     if (key === 'bundledJava') save({ javaMode: on ? 'bundled' : 'custom' });
     else if (key === 'beta') save({ beta: on }, true).then(() => api.update.check()).then(showLauncherUpdate).catch(() => {});
+    else if (key === 'packAutoUpdate') save({ packAutoUpdate: on }, true).then(() => {
+      if (on && boot?.pack?.enabled && !boot.pack.remote) {
+        return api.pack.status().then(pack => {
+          boot.pack = pack;
+          showPack(pack);
+        });
+      }
+    }).catch(() => {});
     else if (key === 'discreteGpu') api.gpu.toggle(on).then(v => { if (v.discreteGpu === on) state.settings = v; }).catch(() => {
       setSwitch(key, !on);
       status('settings', 'warn', 'Не получилось изменить настройку видеокарты', 'warn');
@@ -2449,14 +2509,22 @@
     world.classList.toggle('on', kind === 'custom');
     if (kind === 'custom') world.style.backgroundImage = `url("${customBg.url}")`;
     if (kind !== 'custom' && kind !== shownPano) {
+      panoCanvas.getAnimations().forEach(a => a.cancel());
       const swap = () => {
         shownPano = kind;
-        panoCanvas.animate([{ opacity: 0 }, { opacity: 1 }], { duration: fade ? 420 : 0, easing: 'ease-out', fill: 'forwards' });
+        panoCanvas.style.opacity = '1';
+        panoCanvas.animate([{ opacity: 0 }, { opacity: 1 }], { duration: fade ? 420 : 0, easing: 'ease-out' });
       };
-      const out = panoCanvas.animate([{ opacity: 1 }, { opacity: 0 }], { duration: fade ? 260 : 0, easing: 'ease-in', fill: 'forwards' });
-      Promise.all([out.finished, pano ? pano.load(kind) : Promise.resolve()]).then(() => { if (picked === kind) swap(); });
-    } else if (pano && !fade) {
-      pano.load(shownPano).then(() => panoCanvas.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 600, easing: 'ease-out' }));
+      const out = panoCanvas.animate([{ opacity: 1 }, { opacity: 0 }], { duration: fade ? 260 : 0, easing: 'ease-in' });
+      Promise.all([out.finished, pano ? pano.load(kind) : Promise.resolve()]).then(() => {
+        if (picked === kind) swap();
+      }).catch(() => {});
+    } else if (kind !== 'custom') {
+      panoCanvas.getAnimations().forEach(a => a.cancel());
+      panoCanvas.style.opacity = '1';
+      if (pano && !fade) {
+        pano.load(shownPano).then(() => panoCanvas.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 600, easing: 'ease-out' }));
+      }
     }
     setParticles(kind === 'custom' ? 'petals' : PANORAMAS[kind].particles);
 
@@ -2671,6 +2739,7 @@
   }
 
   function launch(server) {
+    if (server && phase !== 'idle') return;
     if (phase === 'busy') {
       api.game.cancel();
       playLabel.textContent = 'Отменяем…';
@@ -2791,12 +2860,12 @@
     } else {
       idleLine();
     }
-    loadMods().catch(() => {});
+    refreshMods().catch(() => {});
   }
 
   launchLine.addEventListener('click', e => {
     const file = e.target.closest('[data-open-file]');
-    if (file) api.open.file(file.dataset.openFile);
+    if (file) api.open.file(file.dataset.openFile).then(err => { if (err) toast('warn', err, 'warn'); }).catch(err => toast('warn', err.message, 'warn'));
     if (e.target.closest('[data-open-log]')) show('logs');
   });
 
@@ -2852,6 +2921,12 @@
       return;
     }
     line.hidden = false;
+    if (state.settings.packAutoUpdate === false) {
+      line.textContent = pack.local?.versionNumber
+        ? ` · сборка ${pack.local.versionNumber} (автообновление выкл.)`
+        : ' · автообновление сборки выкл.';
+      return;
+    }
     const ver = pack.local?.versionNumber || pack.remote?.versionNumber || '';
     if (pack.offline) {
       line.textContent = ` · сборка ${ver} (Modrinth недоступен)`;
@@ -3114,6 +3189,9 @@
     setSwitch('particles', boot.settings.particles !== false);
     setSwitch('fullscreen', !!boot.settings.fullscreen);
     setSwitch('beta', !!boot.settings.beta);
+    const packAutoUpdateRow = $('#packAutoUpdateRow');
+    if (packAutoUpdateRow) packAutoUpdateRow.hidden = !boot.pack?.enabled;
+    setSwitch('packAutoUpdate', boot.settings.packAutoUpdate !== false);
     setSwitch('autoAccent', !!boot.settings.autoAccent);
     applyThemeMode(boot.settings.themeMode || 'dark', true);
     $('#javaPath').value = boot.settings.javaPath || '';
@@ -3144,8 +3222,14 @@
         updateBanner.disabled = true;
         $('#updateGo').textContent = 'Скачиваем…';
         try {
-          await api.update.install();
-          $('#updateText').textContent = 'Перезапуск…';
+          const res = await api.update.install();
+          if (res?.restart) {
+            $('#updateText').textContent = 'Перезапуск…';
+          } else {
+            updateBanner.disabled = false;
+            $('#updateGo').textContent = 'Обновить';
+            toast('download', res?.file ? `Обновление скачано: ${res.file}` : 'Обновление скачано', 'good');
+          }
         } catch (e) {
           updateBanner.disabled = false;
           $('#updateGo').textContent = 'Обновить';
@@ -3176,7 +3260,7 @@
         if (state.page === 'mods') refreshMods().catch(() => {});
       }
     });
-    if (boot.pack?.enabled) {
+    if (boot.pack?.enabled && boot.settings.packAutoUpdate !== false) {
       api.pack.status().then(pack => {
         boot.pack = pack;
         showPack(pack);
@@ -3199,10 +3283,6 @@
     await loadShelf('packs');
     await loadShelf('shaders');
   }
-
-  // Hidden controls have zero width; measure after showing the page.
-  new MutationObserver(() => $$('.page.on .segmented').forEach(placeSeg))
-    .observe($('.content'), { subtree: true, attributes: true, attributeFilter: ['class'] });
 
   start().catch(e => {
     console.error(e);

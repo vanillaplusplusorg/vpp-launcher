@@ -29,21 +29,42 @@ async function runtimeTasks(root, javaVersion, signal) {
   const component = javaVersion?.component || 'java-runtime-epsilon';
   const index = await cachedJson(RUNTIMES_URL, path.join(root, 'runtime', 'all.json'), { signal });
   const entry = index[platform()]?.[component]?.[0];
-  if (!entry) throw new Error(`Mojang не выпускает Java «${component}» для ${platform()}`);
+  if (!entry) {
+    throw new Error(platform() === 'linux-arm64'
+      ? `Mojang не выпускает встроенную Java «${component}» для linux-arm64 — выберите системную Java в Настройках`
+      : `Mojang не выпускает Java «${component}» для ${platform()}`);
+  }
   const manifest = await cachedJson(entry.manifest.url, path.join(root, 'runtime', `${component}.${platform()}.json`),
     { sha1: entry.manifest.sha1, signal });
   const home = runtimeHome(root, component);
   const tasks = [];
   const executables = [];
+  const links = [];
   for (const [rel, file] of Object.entries(manifest.files)) {
+    const target = path.join(home, ...rel.split('/'));
+    if (file.type === 'link' && typeof file.target === 'string' && file.target) {
+      links.push({ file: target, target: file.target });
+      continue;
+    }
     if (file.type !== 'file') continue;
     const raw = file.downloads?.raw;
     if (!raw) continue;
-    const target = path.join(home, ...rel.split('/'));
     tasks.push({ url: raw.url, sha1: raw.sha1, size: raw.size, file: target });
     if (file.executable) executables.push(target);
   }
-  return { component, version: entry.version?.name, home, java: javaExecutable(home), tasks, executables };
+  return { component, version: entry.version?.name, home, java: javaExecutable(home), tasks, executables, links };
+}
+
+async function createLinks(home, links) {
+  if (process.platform === 'win32' || !links?.length) return;
+  const base = path.resolve(home);
+  for (const { file, target } of links) {
+    const resolved = path.resolve(path.dirname(file), target);
+    if (resolved !== base && !resolved.startsWith(base + path.sep)) continue;
+    await fsp.mkdir(path.dirname(file), { recursive: true });
+    await fsp.rm(file, { force: true }).catch(() => {});
+    await fsp.symlink(target, file).catch(() => {});
+  }
 }
 
 async function markExecutable(files) {
@@ -57,4 +78,4 @@ async function checkCustomJava(file) {
   return file;
 }
 
-module.exports = { runtimeTasks, markExecutable, checkCustomJava, platform };
+module.exports = { runtimeTasks, createLinks, markExecutable, checkCustomJava, platform };

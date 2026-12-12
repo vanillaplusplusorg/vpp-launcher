@@ -1,7 +1,10 @@
 'use strict';
 
 const fsp = require('fs/promises');
+const { promisify } = require('util');
 const zlib = require('zlib');
+
+const inflateRaw = promisify(zlib.inflateRaw);
 
 // Just enough of a zip reader to look inside mod jars: the central directory, and one entry at a time
 async function openZip(file) {
@@ -61,7 +64,7 @@ async function readEntry(zip, name, maxBytes = 4 * 1048576) {
     if (entry.method === 0) return data;
     if (entry.method === 8) {
       // The archive's own size is the cap, so a short header cannot expand into a huge file.
-      const out = zlib.inflateRawSync(data, { maxOutputLength: Math.max(entry.uncompressed, 1) });
+      const out = await inflateRaw(data, { maxOutputLength: Math.max(entry.uncompressed, 1) });
       if (out.length > entry.uncompressed) return null;
       return out;
     }

@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { MAX_LOG_BYTES, takeLogLines } = require('./logs');
+const { MAX_LOG_BYTES, flattenLog4j, takeLogLines } = require('./logs');
 
 test('partial log lines and unfinished XML remain bounded', () => {
   for (const id of ['game', 'output']) {
@@ -19,6 +19,16 @@ test('complete text lines and XML messages are emitted without losing the remain
   assert.equal(takeLogLines(state, 'game', 'tial\n'), 'partial\n');
   const xml = { pending: '' };
   assert.equal(takeLogLines(xml, 'output', '<log4j:Event level="INFO"><log4j:Message><![CDATA[hello'), '');
-  assert.equal(takeLogLines(xml, 'output', ']]></log4j:Message></log4j:Event>tail'), '[main/INFO]: hello');
+  assert.equal(takeLogLines(xml, 'output', ']]></log4j:Message></log4j:Event>tail'), '[main/INFO]: hello\n');
   assert.equal(xml.pending, 'tail');
+});
+
+test('flattenLog4j preserves Throwable stack traces and handles truncated heads linearly', () => {
+  const withStack = '<log4j:Event logger="net.mc" level="ERROR"><log4j:Message><![CDATA[Boom]]></log4j:Message><log4j:Throwable><![CDATA[java.lang.NPE\n\tat Foo.bar(Foo.java:1)]]></log4j:Throwable></log4j:Event>';
+  assert.equal(flattenLog4j(withStack), '[net.mc/ERROR]: Boom\njava.lang.NPE\n\tat Foo.bar(Foo.java:1)');
+  const truncated = '<log4j:Message><![CDATA[partial]]></log4j:Message></log4j:Event>';
+  assert.equal(flattenLog4j(truncated), 'partial');
+  const start = Date.now();
+  flattenLog4j('<log4j:Event level="INFO"><log4j:Message><![CDATA[hi]]></log4j:Message>' + 'a'.repeat(100000));
+  assert.ok(Date.now() - start < 200);
 });

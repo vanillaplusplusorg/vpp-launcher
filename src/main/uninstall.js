@@ -3,10 +3,10 @@
 const { app, BrowserWindow, ipcMain } = require('electron');
 const fs = require('fs');
 const fsp = require('fs/promises');
-const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
-const { pathToFileURL } = require('url');
+const { batQuote, spawnHiddenCmd } = require('./updater');
+const gpupref = require('./gpupref');
 
 const VERSION = require('../../package.json').version;
 const UNINSTALL_REG = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\VanillaPlus';
@@ -18,8 +18,19 @@ function installDir() {
   return path.dirname(process.execPath);
 }
 
+function safeTarget(dir, { mustBeOwned = false } = {}) {
+  const raw = String(dir || '');
+  if (!raw || /[\r\n\0]/.test(raw)) return '';
+  const resolved = path.resolve(raw);
+  if (path.parse(resolved).root === resolved) return '';
+  if (mustBeOwned && !['vanilla++', 'vanillaplus', 'vanilla-plus'].includes(path.basename(resolved).toLowerCase())) {
+    return '';
+  }
+  return resolved;
+}
+
 function quote(p) {
-  return `"${String(p).replace(/"/g, '')}"`;
+  return `"${batQuote(p)}"`;
 }
 
 async function removeLinks() {
@@ -30,13 +41,16 @@ async function removeLinks() {
 }
 
 function scheduleWipe(extraDirs) {
-  const install = installDir();
-  const targets = [install];
+  const install = safeTarget(installDir(), { mustBeOwned: true });
+  const targets = install ? [install] : [];
   for (const dir of extraDirs) {
-    if (dir && path.resolve(dir) !== path.resolve(install)) targets.push(dir);
+    const clean = safeTarget(dir);
+    if (clean && !targets.some(t => t.toLowerCase() === clean.toLowerCase())) targets.push(clean);
   }
+  if (!targets.length) return;
   const lines = [
     '@echo off',
+    'chcp 65001 >nul',
     `taskkill /f /pid ${process.pid} >nul 2>&1`,
     'taskkill /f /im "Vanilla++.exe" >nul 2>&1',
     'set /a N=0',
@@ -52,7 +66,7 @@ function scheduleWipe(extraDirs) {
   ];
   for (const dir of targets) {
     const tag = lines.length;
-    const q = quote(dir).replace(/%/g, '%%');
+    const q = quote(dir);
     lines.push(
       'set /a N=0',
       `:rm${tag}`,
@@ -65,23 +79,16 @@ function scheduleWipe(extraDirs) {
       `:next${tag}`,
     );
   }
-  const script = path.join(app.getPath('temp'), 'vanilla-plus-uninstall.cmd');
+  const script = path.join(app.getPath('temp'), `vanilla-plus-uninstall-${process.pid}.cmd`);
   const vbs = script.replace(/\.cmd$/i, '.vbs');
   lines.push(`del /q ${quote(vbs)}`, '(goto) 2>nul & del "%~f0"');
   fs.writeFileSync(script, lines.join('\r\n'), 'utf8');
-  const run = `cmd.exe /d /c ""${script.replace(/"/g, '""')}""`;
-  fs.writeFileSync(vbs, `CreateObject("Wscript.Shell").Run "${run}", 0, False\r\n`, 'utf8');
-  const host = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wscript.exe');
-  spawn(host, ['//B', '//Nologo', vbs], {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-    cwd: os.tmpdir(),
-  }).unref();
+  spawnHiddenCmd(script);
 }
 
 async function run({ wipe, gameDir }) {
   await removeLinks();
+  if (gameDir) await gpupref.clearOwned(path.join(gameDir, 'runtime'), '').catch(() => {});
   spawn('reg', ['delete', UNINSTALL_REG, '/f'], { windowsHide: true, stdio: 'ignore' }).unref();
   const extra = [];
   if (wipe) {
@@ -117,25 +124,21 @@ function open(info) {
   win.once('ready-to-show', () => win.show());
   win.on('closed', () => { win = null; });
 
-  const reply = fn => ipcMain.handle('uninstall:run', async (_e, opts) => {
+  const handle = (channel, fn) => ipcMain.handle(channel, async (_e, ...args) => {
     try {
-      return { ok: true, value: await fn(opts || {}) };
+      return { ok: true, value: await fn(...args) };
     } catch (e) {
       return { ok: false, error: String(e?.message || e) };
     }
   });
-  ipcMain.handle('uninstall:info', async () => ({
-    ok: true,
-    value: {
-      version: VERSION,
-      installDir: installDir(),
-      sakura: info.sakura,
-      logo: info.logo,
-    },
+  handle('uninstall:info', () => ({
+    version: VERSION,
+    installDir: installDir(),
+    sakura: info.sakura,
   }));
-  reply(opts => run({ wipe: !!opts.wipe, gameDir: info.gameDir }));
-  ipcMain.handle('uninstall:close', () => app.quit());
-  ipcMain.handle('uninstall:minimize', () => win?.minimize());
+  handle('uninstall:run', opts => run({ wipe: !!opts?.wipe, gameDir: info.gameDir }));
+  handle('uninstall:close', () => app.quit());
+  handle('uninstall:minimize', () => win?.minimize());
 }
 
-module.exports = { open, run };
+module.exports = { open, run, safeTarget };

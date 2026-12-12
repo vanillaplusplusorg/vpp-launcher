@@ -99,13 +99,14 @@ async function dirSizeKb(root) {
 }
 
 function batEscape(s) {
-  return String(s).replace(/"/g, '');
+  return String(s).replace(/[\r\n\0"]/g, '').replace(/%/g, '%%');
 }
 
 async function writeUninstaller(target, exe) {
   const uninstaller = path.join(target, UNINSTALL_CMD);
   const body = [
     '@echo off',
+    'chcp 65001 >nul',
     `start "" "${batEscape(exe)}" --uninstall %*`,
   ].join('\r\n');
 
@@ -160,36 +161,44 @@ async function writeShortcut(link, target, args = '') {
   }
 }
 
+let installing = false;
+
 async function install({ dir, desktop, startMenu }) {
-  const zip = payloadPath();
-  if (!fs.existsSync(zip)) throw new Error('В установщике нет файлов приложения');
+  if (installing) throw new Error('Установка уже идёт');
+  installing = true;
+  try {
+    const zip = payloadPath();
+    if (!fs.existsSync(zip)) throw new Error('В установщике нет файлов приложения');
 
-  const send = (progress, text) => {
-    if (win && !win.isDestroyed()) win.webContents.send('setup:progress', { progress, text });
-  };
+    const send = (progress, text) => {
+      if (win && !win.isDestroyed()) win.webContents.send('setup:progress', { progress, text });
+    };
 
-  send(0.08, 'Распаковываем файлы…');
-  const target = await installTrustedZip(dir, defaultDir(), zip);
-  const exe = path.join(target, `${APP_NAME}.exe`);
+    send(0.08, 'Распаковываем файлы…');
+    const target = await installTrustedZip(dir, defaultDir(), zip);
+    const exe = path.join(target, `${APP_NAME}.exe`);
 
-  send(0.9, 'Ярлыки и удаление…');
-  const uninstaller = await writeUninstaller(target, exe);
+    send(0.9, 'Ярлыки и удаление…');
+    await writeUninstaller(target, exe);
 
-  if (startMenu !== false) {
-    const menu = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', APP_NAME);
-    await fsp.mkdir(menu, { recursive: true });
-    await writeShortcut(path.join(menu, `${APP_NAME}.lnk`), exe);
-    await writeShortcut(path.join(menu, `Удалить ${APP_NAME}.lnk`), exe, '--uninstall');
-    // старый ярлык из прошлых сборок
-    try { await fsp.rm(path.join(path.dirname(menu), `${APP_NAME}.lnk`), { force: true }); } catch { /* ok */ }
+    if (startMenu !== false) {
+      const menu = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', APP_NAME);
+      await fsp.mkdir(menu, { recursive: true });
+      await writeShortcut(path.join(menu, `${APP_NAME}.lnk`), exe);
+      await writeShortcut(path.join(menu, `Удалить ${APP_NAME}.lnk`), exe, '--uninstall');
+      // старый ярлык из прошлых сборок
+      try { await fsp.rm(path.join(path.dirname(menu), `${APP_NAME}.lnk`), { force: true }); } catch { /* ok */ }
+    }
+    if (desktop) {
+      await writeShortcut(path.join(app.getPath('desktop'), `${APP_NAME}.lnk`), exe);
+    }
+
+    send(1, 'Готово');
+    lastExe = exe;
+    return { dir: target, exe };
+  } finally {
+    installing = false;
   }
-  if (desktop) {
-    await writeShortcut(path.join(app.getPath('desktop'), `${APP_NAME}.lnk`), exe);
-  }
-
-  send(1, 'Готово');
-  lastExe = exe;
-  return { dir: target, exe };
 }
 
 function handle(channel, fn) {
@@ -207,7 +216,6 @@ app.whenReady().then(() => {
     version: VERSION,
     defaultDir: defaultDir(),
     sakura: pathToFileURL(path.join(__dirname, 'assets', 'backdrop.jpg')).href,
-    logo: pathToFileURL(path.join(__dirname, '..', 'renderer', 'assets', 'logo.png')).href,
   }));
   handle('setup:pick', async () => {
     const result = await dialog.showOpenDialog(win, {

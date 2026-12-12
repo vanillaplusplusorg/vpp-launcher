@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('crypto');
 const fsp = require('fs/promises');
 const path = require('path');
 const { fetchText } = require('./util');
@@ -27,17 +28,24 @@ async function fabricApiTask(root, version, signal) {
   const checksumFile = file + '.sha1';
   let sha1 = null;
   try {
-    sha1 = (await fsp.readFile(checksumFile, 'utf8')).trim();
-  } catch {
+    const raw = (await fsp.readFile(checksumFile, 'utf8')).trim().toLowerCase();
+    if (/^[0-9a-f]{40}$/.test(raw)) sha1 = raw;
+  } catch { /* missing */ }
+  if (!sha1) {
+    const raw = (await fetchText(`${FABRIC_MAVEN}/${rel}.sha1`, { signal })).trim().toLowerCase();
+    if (!/^[0-9a-f]{40}$/.test(raw)) throw new Error('Некорректная контрольная сумма Fabric API');
+    sha1 = raw;
+    await fsp.mkdir(path.dirname(checksumFile), { recursive: true });
+    const tmp = `${checksumFile}.${crypto.randomUUID()}.tmp`;
     try {
-      sha1 = (await fetchText(`${FABRIC_MAVEN}/${rel}.sha1`, { signal })).trim().slice(0, 40);
-      await fsp.mkdir(path.dirname(checksumFile), { recursive: true });
-      await fsp.writeFile(checksumFile, sha1);
+      await fsp.writeFile(tmp, sha1, 'utf8');
+      await fsp.rename(tmp, checksumFile);
     } catch (e) {
-      if (signal?.aborted) throw e;
+      await fsp.rm(tmp, { force: true }).catch(() => {});
+      throw e;
     }
   }
-  return { url: `${FABRIC_MAVEN}/${rel}`, sha1, file, deep: !!sha1 };
+  return { url: `${FABRIC_MAVEN}/${rel}`, sha1, file, deep: true };
 }
 
 module.exports = { builtinFabricApi, fabricApiPath, fabricApiTask };

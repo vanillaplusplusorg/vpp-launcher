@@ -127,3 +127,22 @@ test('account selection, removal and adding offline profiles preserve refreshed 
   assert.equal(settings.get().themeMode, 'light');
   assert.throws(() => settings.addOffline('bad/name'), /Некорректный ник/);
 });
+
+test('packAutoUpdate defaults to true and persists false across reloads', async t => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'vpp-autoupdate-'));
+  let settings;
+  let reloaded;
+  t.after(() => {
+    clearTimeout(settings?.timer);
+    clearTimeout(reloaded?.timer);
+    return fsp.rm(root, { recursive: true, force: true });
+  });
+  const file = path.join(root, 'settings.json');
+  await fsp.writeFile(file, JSON.stringify({ accounts: [] }));
+  settings = new Settings(file);
+  assert.equal(settings.get().packAutoUpdate, true);
+  settings.update({ packAutoUpdate: false });
+  assert.equal(settings.flush(), true);
+  reloaded = new Settings(file);
+  assert.equal(reloaded.get().packAutoUpdate, false);
+});

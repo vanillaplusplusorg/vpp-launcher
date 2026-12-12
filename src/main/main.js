@@ -245,7 +245,7 @@ async function launch(server) {
 
     let launchConfig = config;
     let packVersion = '';
-    if (mrpack.projectId(config)) {
+    if (mrpack.projectId(config) && s.packAutoUpdate !== false) {
       const synced = await mrpack.sync(root, config, {
         signal: abort.signal,
         report: p => send('game:progress', p),
@@ -266,7 +266,9 @@ async function launch(server) {
         fabricLoader: launchConfig.fabricLoader,
       });
     } else {
-      launchConfig = mrpack.effectiveConfig(config, await mrpack.loadState(root));
+      const packState = await mrpack.loadState(root);
+      launchConfig = mrpack.effectiveConfig(config, packState);
+      packVersion = packState?.versionNumber || '';
     }
 
     const prepared = await game.prepare({
@@ -452,14 +454,6 @@ async function openGameFile(file) {
   return shell.openPath(target);
 }
 
-async function openLog() {
-  const file = path.join(gameRoot(), 'logs', 'latest.log');
-  if (await exists(file)) return shell.openPath(file);
-  const out = path.join(gameRoot(), 'launcher', 'game-output.log');
-  if (await exists(out)) return shell.openPath(out);
-  return 'Логов пока нет - игра ещё не запускалась';
-}
-
 function logSources(root) {
   return [
     { id: 'game', name: 'Игра', file: path.join(root, 'logs', 'latest.log') },
@@ -607,7 +601,9 @@ async function pumpLog() {
 
 async function followLog(id) {
   stopLogFollow();
+  const gen = logFollow.gen;
   const data = await readLog(id);
+  if (gen !== logFollow.gen) return data;
   const pick = logSources(gameRoot()).find(s => s.id === data.id) || logSources(gameRoot())[0];
   logFollow.id = data.id;
   logFollow.file = pick.file;
@@ -680,52 +676,18 @@ async function importMinecraft(root) {
   return pack || !mrpack.projectId(config) ? mrpack.effectiveConfig(config, pack).minecraft : '';
 }
 
-async function installProject(source, kind, projectId, seen, versionId, context) {
-  const key = `${source}:${kind}:${projectId}`;
-  if (seen.has(key)) return [];
-  seen.add(key);
-  const { root, mc } = context;
-  const file = await catalog.resolve(source, kind, projectId, mc, versionId);
-  const dir = path.join(root, 'launcher', 'incoming', `${Date.now()}-${Math.random().toString(16).slice(2)}`);
-  const tmp = path.join(dir, packs.safeName(file.filename));
-  const names = [];
-  try {
-    await catalog.download(file.url, tmp, file);
-    if (kind === 'mod') {
-      const [result] = await mods.add(root, mc, [tmp]);
-      if (result?.error && !result.builtin) throw new Error(result.error);
-      if (result?.builtin) return names;
-      names.push(result?.name || file.filename);
-      await catalog.remember(root, source, projectId, path.basename(tmp));
-    } else {
-      const saved = await packs.place(root, kind, tmp, file.filename, { enable: true });
-      names.push(saved.replace(/\.zip$/i, ''));
-      await catalog.remember(root, source, projectId, saved);
-    }
-  } finally {
-    await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
-  }
-  if (kind === 'mod') {
-    for (const dep of (file.dependencies || []).slice(0, 8)) {
-      names.push(...await installProject(dep.source, 'mod', dep.id, seen, undefined, context));
-    }
-  }
-  return names;
-}
-
 async function installCatalog(source, kind, projectId, versionId) {
   const run = async () => {
     const root = gameRoot();
     const mc = mrpack.effectiveConfig(config, await mrpack.loadState(root)).minecraft;
-    const context = { root, mc };
-    const names = await installProject(source, kind, projectId, new Set(), versionId, context);
+    const names = await catalog.install({ root, mc, source, kind, projectId, versionId });
     let iris = false;
     const extra = names.slice(1);
     if (kind === 'shader') {
       const have = (await mods.list(root, mc)).find(mod => mod.id === 'iris');
       if (have && !have.enabled) await mods.setEnabled(root, have.file, true);
       if (!have) {
-        extra.push(...await installProject('modrinth', 'mod', 'iris', new Set(), undefined, context));
+        extra.push(...await catalog.install({ root, mc, source: 'modrinth', kind: 'mod', projectId: 'iris' }));
         iris = true;
       }
     }
@@ -741,6 +703,7 @@ function registerIpc() {
     // Accounts, consent and analytics-owned fields change only through their own handlers.
     for (const key of ['accounts', 'current', 'lastLaunch', 'analytics', 'consentAsked', 'clientId', 'gpu',
       'gameDir', 'javaPath', 'jvmArgs', 'customBackground', 'gpuAt']) delete allowed[key];
+    if (Object.hasOwn(allowed, 'packAutoUpdate')) allowed.packAutoUpdate = !!allowed.packAutoUpdate;
     settings.update(allowed);
     return settings.view();
   });
@@ -817,7 +780,6 @@ function registerIpc() {
   handle('game:cancel', () => session.abort?.abort());
   handle('game:stop', stopGame);
   handle('open:path', which => openPath(which));
-  handle('open:log', openLog);
   handle('screenshots:list', () => screenshots.list(gameRoot()));
   handle('screenshots:copy', name => {
     const image = nativeImage.createFromPath(screenshots.filePath(gameRoot(), name));
@@ -828,7 +790,6 @@ function registerIpc() {
   handle('screenshots:drag', name => {
     win.webContents.startDrag({ file: screenshots.filePath(gameRoot(), name), icon: dragIcon });
   });
-  handle('logs:read', id => readLog(id));
   handle('logs:follow', id => followLog(id));
   handle('logs:stop', () => { stopLogFollow(); return true; });
   handle('logs:open', async id => {
@@ -887,7 +848,10 @@ function registerIpc() {
   });
   handle('java:path', async file => {
     file = String(file || '').trim();
-    if (!file) return settings.update({ javaPath: '' });
+    if (!file) {
+      settings.update({ javaPath: '' });
+      return settings.view();
+    }
     if (!await exists(file)) throw new Error(`Java не найдена: ${file}`);
     // A binary that cannot run as Java must never become the game's java.
     await new Promise((resolve, reject) => {
@@ -895,7 +859,8 @@ function registerIpc() {
       child.once('exit', code => code === 0 ? resolve() : reject(new Error('Это не рабочая Java')));
       child.once('error', () => reject(new Error('Это не рабочая Java')));
     });
-    return settings.update({ javaPath: file });
+    settings.update({ javaPath: file });
+    return settings.view();
   });
   handle('gpu:toggle', async on => {
     settings.update({ discreteGpu: !!on });
@@ -919,7 +884,6 @@ app.whenReady().then(() => {
     const info = {
       gameDir: gameRoot(),
       sakura: pathToFileURL(path.join(root, 'src', 'setup', 'assets', 'backdrop.jpg')).href,
-      logo: pathToFileURL(path.join(root, 'src', 'renderer', 'assets', 'logo.png')).href,
     };
     if (process.argv.includes('--silent')) {
       uninstall.run({ wipe: false, gameDir: info.gameDir }).catch(() => app.quit());

@@ -362,3 +362,121 @@ test('sync reuses verified file hashes and rechecks same-sized replacements', as
   assert.equal(read.mock.callCount(), 3);
   assert.deepEqual(await fsp.readFile(file), jar);
 });
+
+test('sync preserves user-downgraded pack mods across syncs and updates until Minecraft changes', async t => {
+  const root = await tempRoot();
+  t.after(() => fsp.rm(root, { recursive: true, force: true }));
+  const config = { pack: { modrinthProject: 'example' } };
+  const sha1 = buf => crypto.createHash('sha1').update(buf).digest('hex');
+  const makeJar = (id, version, mc = '26.3') => zip([{
+    name: 'fabric.mod.json',
+    data: JSON.stringify({ id, name: id, version, depends: { minecraft: mc } }),
+  }]);
+
+  const sodV1 = makeJar('sodium', '0.9.5', '26.3');
+  const sodDown = makeJar('sodium', '0.9.5-beta.3', '26.3');
+  const sodV2 = makeJar('sodium', '0.9.6', '26.3');
+  const sodMc264 = makeJar('sodium', '0.10.0', '26.4');
+  const otherV1 = makeJar('other', '1.0', '26.3');
+  const otherV2 = makeJar('other', '2.0', '26.3');
+  const extraOverrideV1 = makeJar('custom', '1.0', '26.3');
+  const extraOverrideDown = makeJar('custom', '0.9', '26.3');
+  const extraOverrideV2 = makeJar('custom', '2.0', '26.3');
+
+  const sodUrl1 = 'https://cdn.modrinth.com/data/AANobbMI/versions/v1/sodium-0.9.5.jar';
+  const sodUrl2 = 'https://cdn.modrinth.com/data/AANobbMI/versions/v2/sodium-0.9.6.jar';
+  const sodUrl3 = 'https://github.com/example/releases/download/v3/sodium-0.10.0.jar';
+  const otherUrl1 = 'https://cdn.modrinth.com/data/OTHERMOD/versions/v1/other-1.0.jar';
+  const otherUrl2 = 'https://github.com/example/releases/download/v2/other-2.0.jar';
+
+  const makePack = (mc, files, overrides = []) => zip([
+    { name: 'modrinth.index.json', data: JSON.stringify({ game: 'minecraft', files, dependencies: { minecraft: mc } }) },
+    ...overrides,
+  ]);
+  const packV1 = makePack('26.3', [
+    { path: 'mods/sodium-0.9.5.jar', downloads: [sodUrl1], hashes: { sha1: sha1(sodV1) }, fileSize: sodV1.length },
+    { path: 'mods/other-1.0.jar', downloads: [otherUrl1], hashes: { sha1: sha1(otherV1) }, fileSize: otherV1.length },
+  ], [{ name: 'overrides/mods/custom-1.0.jar', data: extraOverrideV1 }]);
+  const packV2 = makePack('26.3', [
+    { path: 'mods/sodium-0.9.6.jar', downloads: [sodUrl2], hashes: { sha1: sha1(sodV2) }, fileSize: sodV2.length },
+    { path: 'mods/other-2.0.jar', downloads: [otherUrl2], hashes: { sha1: sha1(otherV2) }, fileSize: otherV2.length },
+  ], [{ name: 'overrides/mods/custom-2.0.jar', data: extraOverrideV2 }]);
+  const packV3 = makePack('26.4', [
+    { path: 'mods/sodium-0.10.0.jar', downloads: [sodUrl3], hashes: { sha1: sha1(sodMc264) }, fileSize: sodMc264.length },
+  ]);
+
+  const packs = { v1: packV1, v2: packV2, v3: packV3 };
+  const payloads = {
+    [sodUrl1]: sodV1,
+    [sodUrl2]: sodV2,
+    [sodUrl3]: sodMc264,
+    [otherUrl1]: otherV1,
+    [otherUrl2]: otherV2,
+  };
+  let active = 'v1';
+  const fetched = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    fetched.push(url);
+    if (payloads[url]) return new Response(payloads[url]);
+    if (url.endsWith('.mrpack')) return new Response(packs[active]);
+    const body = packs[active];
+    return Response.json([{
+      id: active, version_number: active,
+      files: [{ filename: `${active}.mrpack`, url: `https://cdn.modrinth.com/${active}.mrpack`,
+        size: body.length, hashes: { sha1: sha1(body) } }],
+    }]);
+  });
+
+  // Initial pack install (v1).
+  await sync(root, config);
+  // Leave an old disabled duplicate of `other` (untouched by user) to verify normal updates still proceed.
+  await fsp.writeFile(path.join(root, 'mods', 'other-old.jar.disabled'), makeJar('other', '0.5', '26.3'));
+
+  // User downgrades Sodium and custom override mod.
+  const downSrc = path.join(root, 'sodium-0.9.5-beta.3.jar');
+  const customDownSrc = path.join(root, 'custom-0.9.jar');
+  await fsp.writeFile(downSrc, sodDown);
+  await fsp.writeFile(customDownSrc, extraOverrideDown);
+  await mods.add(root, '26.3', [downSrc, customDownSrc]);
+
+  // Same pack version sync must not re-download Sodium or duplicate it.
+  fetched.length = 0;
+  const resSame = await sync(root, config);
+  assert.equal(resSame.downloaded, 0);
+  assert.equal(fetched.includes(sodUrl1), false);
+  let listed = await mods.list(root, '26.3');
+  assert.deepEqual(listed.filter(m => m.id === 'sodium').map(m => m.version), ['0.9.5-beta.3']);
+  assert.deepEqual(listed.filter(m => m.id === 'custom').map(m => m.version), ['0.9']);
+
+  // Pack update v1 -> v2 on same MC 26.3 preserves downgraded Sodium & custom, while updating untouched `other`.
+  active = 'v2';
+  fetched.length = 0;
+  const resV2 = await sync(root, config);
+  assert.equal(fetched.includes(sodUrl2), false);
+  assert.equal(resV2.swept.includes('sodium-0.9.5-beta.3.jar'), false);
+  listed = await mods.list(root, '26.3');
+  assert.deepEqual(listed.filter(m => m.id === 'sodium').map(m => ({ v: m.version, on: m.enabled })), [{ v: '0.9.5-beta.3', on: true }]);
+  assert.deepEqual(listed.filter(m => m.id === 'custom').map(m => ({ v: m.version, on: m.enabled })), [{ v: '0.9', on: true }]);
+  assert.equal(listed.find(m => m.id === 'other' && m.enabled)?.version, '2.0');
+
+  // Legacy pack.json without modId/projectId still preserves downgraded Sodium via staging and records modId.
+  const statePath = path.join(root, 'launcher', 'pack.json');
+  const legacyState = JSON.parse(await fsp.readFile(statePath, 'utf8'));
+  legacyState.files = legacyState.files.map(({ path: p, sha1: s }) => ({ path: p, sha1: s }));
+  await fsp.writeFile(statePath, JSON.stringify(legacyState));
+  const resLegacy = await sync(root, config);
+  assert.equal(resLegacy.downloaded, 0);
+  listed = await mods.list(root, '26.3');
+  assert.deepEqual(listed.filter(m => m.id === 'sodium').map(m => m.version), ['0.9.5-beta.3']);
+  const upgradedState = JSON.parse(await fsp.readFile(statePath, 'utf8'));
+  assert.equal(upgradedState.files.find(f => f.path === 'mods/sodium-0.9.6.jar')?.modId, 'sodium');
+
+  // Pack update to MC 26.4 installs compatible Sodium and cleanly disables the incompatible 26.3 downgrade.
+  active = 'v3';
+  const resV3 = await sync(root, config);
+  assert.equal(resV3.downloaded, 1);
+  assert.equal(resV3.swept.includes('sodium-0.9.5-beta.3.jar'), true);
+  listed = await mods.list(root, '26.4');
+  assert.equal(listed.find(m => m.id === 'sodium' && m.enabled)?.version, '0.10.0');
+  assert.equal(listed.find(m => m.id === 'sodium' && !m.enabled)?.version, '0.9.5-beta.3');
+});

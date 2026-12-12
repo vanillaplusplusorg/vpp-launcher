@@ -2,7 +2,13 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { modFilter, project, resolve } = require('./catalog');
+const crypto = require('crypto');
+const fsp = require('fs/promises');
+const os = require('os');
+const path = require('path');
+const { modFilter, project, resolve, install } = require('./catalog');
+const mods = require('./mods');
+const zip = require('./fixtures/zip');
 
 test('mod categories map to both catalogs', () => {
   assert.equal(modFilter('mod', ''), null);
@@ -29,4 +35,78 @@ test('CurseForge project details and selected files use the same mirror', async 
   assert.equal(file.url, 'https://mod.mcimirror.top/files/1234/567/example.jar');
   assert.equal(file.sha1, 'a'.repeat(40));
   assert.equal(urls.length, 3);
+});
+
+test('installing a mod never overwrites an already-installed dependency version', async t => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'vpp-catalog-'));
+  t.after(() => fsp.rm(root, { recursive: true, force: true }));
+  const makeJar = (id, name, version) => zip([{ name: 'fabric.mod.json', data: JSON.stringify({ id, name, version }) }]);
+  const sha1 = buf => crypto.createHash('sha1').update(buf).digest('hex');
+
+  const sodiumOld = makeJar('sodium', 'Sodium', '0.9.5-beta.3');
+  const sodiumNew = makeJar('sodium', 'Sodium', '0.9.5');
+  const extraOld = makeJar('sodium-extra', 'Sodium Extra', '0.9.0-beta.2');
+  const missingLib = makeJar('helper', 'Helper', '1.0.0');
+
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    urls.push(url);
+    if (url.endsWith('/version/sod-old')) {
+      return Response.json({
+        id: 'sod-old', project_id: 'AANobbMI', version_type: 'beta',
+        files: [{ primary: true, filename: 'sodium-0.9.5-beta.3.jar', url: 'https://cdn.modrinth.com/sodium-old.jar',
+          size: sodiumOld.length, hashes: { sha1: sha1(sodiumOld) } }],
+        dependencies: [],
+      });
+    }
+    if (url.includes('/project/AANobbMI/version')) {
+      return Response.json([{
+        id: 'sod-new', project_id: 'AANobbMI', version_type: 'release',
+        files: [{ primary: true, filename: 'sodium-0.9.5.jar', url: 'https://cdn.modrinth.com/sodium-new.jar',
+          size: sodiumNew.length, hashes: { sha1: sha1(sodiumNew) } }],
+        dependencies: [],
+      }]);
+    }
+    if (url.endsWith('/version/extra-old')) {
+      return Response.json({
+        id: 'extra-old', project_id: 'PtjYWJkn', version_type: 'beta',
+        files: [{ primary: true, filename: 'sodium-extra-0.9.0-beta.2.jar', url: 'https://cdn.modrinth.com/extra-old.jar',
+          size: extraOld.length, hashes: { sha1: sha1(extraOld) } }],
+        dependencies: [
+          { dependency_type: 'required', project_id: 'AANobbMI' },
+          { dependency_type: 'required', project_id: 'HelperLib' },
+        ],
+      });
+    }
+    if (url.includes('/project/HelperLib/version')) {
+      return Response.json([{
+        id: 'helper-1', project_id: 'HelperLib', version_type: 'release',
+        files: [{ primary: true, filename: 'helper-1.0.0.jar', url: 'https://cdn.modrinth.com/helper.jar',
+          size: missingLib.length, hashes: { sha1: sha1(missingLib) } }],
+        dependencies: [],
+      }]);
+    }
+    if (url === 'https://cdn.modrinth.com/sodium-old.jar') return new Response(sodiumOld);
+    if (url === 'https://cdn.modrinth.com/sodium-new.jar') return new Response(sodiumNew);
+    if (url === 'https://cdn.modrinth.com/extra-old.jar') return new Response(extraOld);
+    if (url === 'https://cdn.modrinth.com/helper.jar') return new Response(missingLib);
+    throw new Error(`Unexpected URL: ${url}`);
+  });
+
+  // Case 1: downgraded via catalog, then dependent mod installed -> Sodium is not re-fetched or overwritten.
+  await install({ root, mc: '26.3', source: 'modrinth', kind: 'mod', projectId: 'AANobbMI', versionId: 'sod-old' });
+  const installedNames = await install({ root, mc: '26.3', source: 'modrinth', kind: 'mod', projectId: 'PtjYWJkn', versionId: 'extra-old' });
+  assert.deepEqual(installedNames, ['Sodium Extra', 'Helper']);
+  assert.equal(urls.includes('https://cdn.modrinth.com/sodium-new.jar'), false);
+  let list = await mods.list(root, '26.3');
+  assert.equal(list.find(m => m.id === 'sodium')?.version, '0.9.5-beta.3');
+  assert.equal(list.find(m => m.id === 'sodium-extra')?.version, '0.9.0-beta.2');
+  assert.equal(list.find(m => m.id === 'helper')?.version, '1.0.0');
+
+  // Case 2: Sodium installed outside catalog (no catalog.json) -> still preserved by Fabric mod id.
+  await fsp.rm(path.join(root, 'launcher', 'catalog.json'), { force: true });
+  const second = await install({ root, mc: '26.3', source: 'modrinth', kind: 'mod', projectId: 'PtjYWJkn', versionId: 'extra-old' });
+  assert.deepEqual(second, ['Sodium Extra']);
+  list = await mods.list(root, '26.3');
+  assert.equal(list.find(m => m.id === 'sodium')?.version, '0.9.5-beta.3');
 });

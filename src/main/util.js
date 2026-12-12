@@ -39,9 +39,14 @@ async function readTail(file, maxBytes) {
 
 async function writeJson(file, value) {
   await fsp.mkdir(path.dirname(file), { recursive: true });
-  const tmp = file + '.tmp';
-  await fsp.writeFile(tmp, JSON.stringify(value, null, 2), 'utf8');
-  await fsp.rename(tmp, file);
+  const tmp = `${file}.${crypto.randomUUID()}.tmp`;
+  try {
+    await fsp.writeFile(tmp, JSON.stringify(value, null, 2), 'utf8');
+    await fsp.rename(tmp, file);
+  } catch (e) {
+    await fsp.rm(tmp, { force: true }).catch(() => {});
+    throw e;
+  }
 }
 
 function sha1File(file) {
@@ -54,21 +59,38 @@ function sha1File(file) {
   });
 }
 
+function abortableSleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(resolve, ms);
+    if (!signal) return;
+    const onAbort = () => { clearTimeout(t); reject(signal.reason || Object.assign(new Error('Отменено'), { name: 'AbortError' })); };
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 async function fetchWithRetry(url, options = {}, tries = 3) {
   let lastError;
   for (let attempt = 0; attempt < tries; attempt++) {
+    const timeout = AbortSignal.timeout(options.timeoutMs || 30000);
+    const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
     try {
       const res = await fetch(url, {
         ...options,
+        signal,
         headers: { 'User-Agent': USER_AGENT, ...(options.headers || {}) },
       });
-      if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status} - ${url}`), { status: res.status });
+      if (!res.ok) {
+        res.body?.cancel().catch(() => {});
+        throw Object.assign(new Error(`HTTP ${res.status} - ${url}`), { status: res.status });
+      }
       return res;
     } catch (e) {
       lastError = e;
       if (options.signal?.aborted) throw e;
       if (e.status && e.status >= 400 && e.status < 500 && e.status !== 429) throw e;
-      await new Promise(r => setTimeout(r, 600 * (attempt + 1)));
+      if (attempt === tries - 1) break;
+      await abortableSleep(600 * (attempt + 1), options.signal);
     }
   }
   throw lastError;
@@ -100,18 +122,32 @@ async function fetchText(url, options) {
 
 // Fetches JSON and keeps a copy, so the loader still starts when the network is down
 async function cachedJson(url, file, { sha1, signal } = {}) {
-  if (sha1 && await exists(file) && await sha1File(file) === sha1) return readJson(file);
+  const expected = sha1 ? sha1.toLowerCase() : '';
+  if (expected && await exists(file) && await sha1File(file) === expected) {
+    const parsed = await readJson(file);
+    if (parsed !== null) return parsed;
+  }
   try {
-    const text = await fetchText(url, { signal });
-    if (sha1 && crypto.createHash('sha1').update(text).digest('hex') !== sha1) {
+    const res = await fetchWithRetry(url, { signal });
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (expected && crypto.createHash('sha1').update(buf).digest('hex') !== expected) {
       throw new Error(`Файл повреждён при загрузке: ${path.basename(file)}`);
     }
+    const parsed = JSON.parse(buf.toString('utf8'));
     await fsp.mkdir(path.dirname(file), { recursive: true });
-    await fsp.writeFile(file, text, 'utf8');
-    return JSON.parse(text);
+    const tmp = `${file}.${crypto.randomUUID()}.tmp`;
+    try {
+      await fsp.writeFile(tmp, buf);
+      await fsp.rename(tmp, file);
+    } catch (err) {
+      await fsp.rm(tmp, { force: true }).catch(() => {});
+      throw err;
+    }
+    return parsed;
   } catch (e) {
+    if (signal?.aborted || expected) throw e;
     const cached = await readJson(file);
-    if (cached) return cached;
+    if (cached !== null) return cached;
     throw e;
   }
 }
@@ -133,6 +169,15 @@ function osName() {
   return process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'osx' : 'linux';
 }
 
+function archMatches(ruleArch, hostArch = process.arch) {
+  const want = String(ruleArch || '').toLowerCase();
+  if (!want) return true;
+  if (want === 'x86' || want === 'ia32') return hostArch === 'ia32';
+  if (want === 'x64' || want === 'x86_64' || want === 'amd64') return hostArch === 'x64';
+  if (want === 'arm64' || want === 'aarch64') return hostArch === 'arm64';
+  return want === hostArch;
+}
+
 // Mojang's library and argument rules: nothing allowed unless a rule says so, the last matching rule wins
 function rulesAllow(rules, features = {}) {
   if (!rules || rules.length === 0) return true;
@@ -141,7 +186,7 @@ function rulesAllow(rules, features = {}) {
     let matches = true;
     if (rule.os) {
       if (rule.os.name && rule.os.name !== osName()) matches = false;
-      if (rule.os.arch && rule.os.arch === 'x86' && process.arch !== 'ia32') matches = false;
+      if (rule.os.arch && !archMatches(rule.os.arch)) matches = false;
       if (rule.os.version) {
         try {
           if (!new RegExp(rule.os.version).test(require('os').release())) matches = false;
