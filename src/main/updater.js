@@ -16,8 +16,11 @@ function repoOf(config) {
 }
 
 function piece(seg) {
-  const [num, pre] = String(seg || '0').split('-');
-  return { n: parseInt(num, 10) || 0, pre: pre || '' };
+  const s = String(seg || '0');
+  const i = s.indexOf('-');
+  return i < 0
+    ? { n: parseInt(s, 10) || 0, pre: '' }
+    : { n: parseInt(s.slice(0, i), 10) || 0, pre: s.slice(i + 1) };
 }
 
 function cmp(a, b) {
@@ -79,8 +82,6 @@ function downloadHostOk(url) {
     const host = u.hostname.toLowerCase();
     return u.protocol === 'https:' && (
       host === 'github.com'
-      || host === 'objects.githubusercontent.com'
-      || host === 'release-assets.githubusercontent.com'
       || host.endsWith('.githubusercontent.com')
     );
   } catch {
@@ -164,21 +165,23 @@ function spawnLater(command, args) {
 
 // cmd.exe is a console program. Detached from the launcher it opens its own window,
 // and windowsHide does not stop that. wscript is a windowed program and starts cmd hidden.
-function spawnHiddenCmd(script) {
-  if (/[\r\n\0]/.test(String(script))) throw new Error('Некорректный путь к скрипту обновления');
-  const vbs = script.replace(/\.cmd$/i, '.vbs');
-  const run = `cmd.exe /d /c ""${String(script).replace(/"/g, '""')}""`;
+function spawnHiddenCmd(script, runSpawner = spawnLater) {
+  const clean = String(script || '');
+  if (!/\.cmd$/i.test(clean) || /[\r\n\0"]/.test(clean)) {
+    throw new Error('Некорректный путь к скрипту обновления');
+  }
+  const vbs = clean.replace(/\.cmd$/i, '.vbs');
+  const run = `cmd.exe /d /s /c """"${clean}""""`;
   fs.writeFileSync(vbs, `\uFEFFCreateObject("Wscript.Shell").Run "${run}", 0, False\r\n`, 'utf16le');
   const host = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'wscript.exe');
-  spawnLater(host, ['//B', '//Nologo', vbs]);
+  runSpawner(host, ['//B', '//Nologo', vbs]);
   return vbs;
 }
 
-async function sweep(dir, keepName) {
+async function sweep(dir) {
   let names = [];
   try { names = await fsp.readdir(dir); } catch { return; }
   await Promise.all(names.map(async name => {
-    if (keepName && name === keepName) return;
     await fsp.rm(path.join(dir, name), { recursive: true, force: true }).catch(() => {});
   }));
 }
@@ -216,12 +219,14 @@ async function canWrite(dir) {
 async function scheduleReplace(file, info) {
   const cache = path.dirname(file);
   const work = await freshDir(cache, 'unpack');
+  const unixWait = `i=0; while kill -0 ${process.pid} 2>/dev/null && [ $i -lt 40 ]; do sleep 0.5; i=$((i+1)); done; sleep 1`;
 
   if (process.platform === 'win32') {
+    const install = path.dirname(process.execPath);
+    if (!await canWrite(install)) return { restart: false, file };
     await extract(file, work);
     const inner = path.join(work, 'Vanilla++');
     const source = fs.existsSync(path.join(inner, 'Vanilla++.exe')) ? inner : work;
-    const install = path.dirname(process.execPath);
     const script = path.join(os.tmpdir(), `vanilla-plus-update-${process.pid}.cmd`);
     const vbs = script.replace(/\.cmd$/i, '.vbs');
     const exe = path.join(install, 'Vanilla++.exe');
@@ -238,7 +243,11 @@ async function scheduleReplace(file, info) {
       'goto wait',
       ':copy',
       'ping -n 3 127.0.0.1 >nul',
-      `robocopy "${batQuote(source)}" "${batQuote(install)}" /E /R:1 /W:1 /NFL /NDL /NJH /NJS /nc /ns /np`,
+      `robocopy "${batQuote(source)}" "${batQuote(install)}" /E /R:5 /W:2 /NFL /NDL /NJH /NJS /nc /ns /np`,
+      'if errorlevel 8 (',
+      `  start "" "${batQuote(exe)}"`,
+      '  goto done',
+      ')',
       `start "" "${batQuote(exe)}"`,
       ':cleanup',
       'set /a N=0',
@@ -258,15 +267,17 @@ async function scheduleReplace(file, info) {
   }
 
   if (process.platform === 'darwin') {
+    const current = path.resolve(process.execPath, '..', '..', '..');
+    if (!current.endsWith('.app')) throw new Error('Не нашёл приложение в обновлении');
+    if (!await canWrite(path.dirname(current))) return { restart: false, file };
     await extract(file, work);
     const next = await findApp(work);
-    const current = path.resolve(process.execPath, '..', '..', '..');
-    if (!next || !current.endsWith('.app')) throw new Error('Не нашёл приложение в обновлении');
+    if (!next) throw new Error('Не нашёл приложение в обновлении');
     const script = path.join(os.tmpdir(), `vanilla-plus-update-${process.pid}.sh`);
     const backup = `${current}.previous-${process.pid}`;
     await fsp.writeFile(script, [
       '#!/bin/sh',
-      'sleep 2',
+      unixWait,
       `mv ${shQuote(current)} ${shQuote(backup)} || exit 1`,
       `if mv ${shQuote(next)} ${shQuote(current)}; then`,
       `  rm -rf ${shQuote(backup)}`,
@@ -285,14 +296,18 @@ async function scheduleReplace(file, info) {
 
   if (process.env.APPIMAGE && info.name.endsWith('.AppImage')) {
     const target = process.env.APPIMAGE;
+    if (!await canWrite(path.dirname(target))) return { restart: false, file };
     const script = path.join(os.tmpdir(), `vanilla-plus-update-${process.pid}.sh`);
+    const stage = `${target}.next-${process.pid}`;
     await fsp.writeFile(script, [
       '#!/bin/sh',
-      'sleep 2',
-      `mv ${shQuote(file)} ${shQuote(target)}`,
-      `chmod +x ${shQuote(target)}`,
-      `${shQuote(target)} >/dev/null 2>&1 &`,
-      `rm -rf ${shQuote(cache)}`,
+      unixWait,
+      `if cp -f ${shQuote(file)} ${shQuote(stage)} && chmod +x ${shQuote(stage)} && mv -f ${shQuote(stage)} ${shQuote(target)}; then`,
+      `  ${shQuote(target)} >/dev/null 2>&1 &`,
+      `  rm -rf ${shQuote(cache)}`,
+      'else',
+      `  rm -f ${shQuote(stage)}`,
+      'fi',
       'rm -f "$0"',
     ].join('\n'), 'utf8');
     await fsp.chmod(script, 0o755);
@@ -310,8 +325,8 @@ async function scheduleReplace(file, info) {
     const exe = process.execPath;
     await fsp.writeFile(script, [
       '#!/bin/sh',
-      'sleep 2',
-      `cp -a ${shQuote(source)}/. ${shQuote(install)}/`,
+      unixWait,
+      `cp -a ${shQuote(source)}/. ${shQuote(install)}/ || exit 1`,
       `chmod +x ${shQuote(exe)}`,
       `${shQuote(exe)} >/dev/null 2>&1 &`,
       `rm -rf ${shQuote(cache)}`,
@@ -326,14 +341,17 @@ async function scheduleReplace(file, info) {
 }
 
 let pending = null;
+let pendingBeta = null;
 let installing = false;
 
 async function check(config, beta) {
   try {
     pending = await latest(config, beta);
+    pendingBeta = !!beta;
     return pending;
   } catch (e) {
     pending = null;
+    pendingBeta = null;
     throw e;
   }
 }
@@ -342,7 +360,7 @@ async function install(config, beta, onProgress) {
   if (installing) throw new Error('Обновление уже устанавливается');
   installing = true;
   try {
-    const info = pending || await latest(config, beta);
+    const info = pending && pendingBeta === !!beta ? pending : await latest(config, beta);
     if (!info) throw new Error('Обновление не найдено');
     if (!info.sha256) throw new Error('У обновления нет контрольной суммы');
     const dir = path.join(electronApp().getPath('userData'), 'updates');
@@ -358,4 +376,4 @@ async function install(config, beta, onProgress) {
   }
 }
 
-module.exports = { check, install, repoOf, cmp, downloadHostOk, digestOf, assetFor, batQuote, shQuote, spawnHiddenCmd };
+module.exports = { check, install, cmp, downloadHostOk, digestOf, assetFor, batQuote, shQuote, spawnHiddenCmd };

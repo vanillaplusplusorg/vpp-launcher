@@ -5,7 +5,9 @@ const path = require('path');
 const { spawn } = require('child_process');
 
 function targetDir(dir, fallback) {
-  const target = path.resolve(dir || fallback);
+  const raw = String(dir || '').trim();
+  if (/[\r\n\0]/.test(raw)) throw new Error('Некорректный путь к папке установки');
+  const target = path.resolve(raw || fallback);
   if (path.parse(target).root === target) throw new Error('Укажите папку установки, не корень диска');
   return ['vanilla++', 'vanillaplus', 'vanilla-plus'].includes(path.basename(target).toLowerCase())
     ? target : path.join(target, 'Vanilla++');
@@ -79,7 +81,8 @@ async function installTrustedZip(dir, fallback, zip, extract = extractZip) {
     }
     staged = await fs.mkdtemp(target + '.install-');
     await extract(zip, staged);
-    if (!(await fs.stat(path.join(staged, 'Vanilla++.exe'))).isFile()) {
+    const exeStat = await fs.stat(path.join(staged, 'Vanilla++.exe')).catch(() => null);
+    if (!exeStat?.isFile()) {
       throw new Error('После распаковки не найден Vanilla++.exe');
     }
     // Preserve every old file, including unknown files and resources absent from the new archive.
@@ -112,7 +115,7 @@ async function installTrustedZip(dir, fallback, zip, extract = extractZip) {
     return target;
   } finally {
     if (staged) await fs.rm(staged, { recursive: true, force: true }).catch(() => {});
-    await fs.rmdir(lock);
+    await fs.rmdir(lock).catch(() => {});
   }
 }
 

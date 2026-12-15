@@ -61,11 +61,20 @@ function sha1File(file) {
 
 function abortableSleep(ms, signal) {
   return new Promise((resolve, reject) => {
-    const t = setTimeout(resolve, ms);
-    if (!signal) return;
-    const onAbort = () => { clearTimeout(t); reject(signal.reason || Object.assign(new Error('Отменено'), { name: 'AbortError' })); };
-    if (signal.aborted) onAbort();
-    else signal.addEventListener('abort', onAbort, { once: true });
+    let timer;
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason || Object.assign(new Error('Отменено'), { name: 'AbortError' }));
+    };
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
 }
 
@@ -212,6 +221,6 @@ function formatBytes(bytes) {
 }
 
 module.exports = {
-  USER_AGENT, exists, readJson, readTail, writeJson, sha1File, fetchWithRetry, fetchJson, fetchText, cachedJson, modrinth,
+  USER_AGENT, exists, readJson, readTail, writeJson, sha1File, abortableSleep, fetchWithRetry, fetchJson, fetchText, cachedJson, modrinth,
   mavenPath, mavenKey, osName, rulesAllow, formatBytes,
 };

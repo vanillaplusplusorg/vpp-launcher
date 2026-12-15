@@ -80,9 +80,6 @@ async function zipPortable() {
 async function distWindows() {
   await fsp.rm(appOut, { recursive: true, force: true });
   await fsp.mkdir(releaseOut, { recursive: true });
-  for (const name of await fsp.readdir(releaseOut).catch(() => [])) {
-    if (/portable\.exe$/i.test(name)) await fsp.rm(path.join(releaseOut, name), { force: true });
-  }
 
   runBuilder([
     '--win', '--dir',

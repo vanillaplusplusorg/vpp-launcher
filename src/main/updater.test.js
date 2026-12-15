@@ -2,12 +2,17 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { cmp, downloadHostOk, digestOf, assetFor, shQuote, batQuote } = require('./updater');
+const fs = require('fs');
+const fsp = require('fs/promises');
+const os = require('os');
+const path = require('path');
+const { cmp, downloadHostOk, digestOf, assetFor, shQuote, batQuote, spawnHiddenCmd } = require('./updater');
 
 test('a beta is older than the stable release with the same numbers', () => {
   assert.ok(cmp('1.1.11-beta.1', '1.1.11') < 0);
   assert.ok(cmp('1.1.11-beta.1', '1.1.10') > 0);
   assert.ok(cmp('1.1.11-beta.2', '1.1.11-beta.1') > 0);
+  assert.ok(cmp('1.2.5-beta-2', '1.2.5-beta-1') > 0);
   assert.equal(cmp('1.1.10', '1.1.10'), 0);
   assert.ok(cmp('1.1.10', '1.1.9') > 0);
 });
@@ -43,4 +48,23 @@ test('update files must come from GitHub over https with a sha256 digest', () =>
 test('shell and batch quoting neutralize metacharacters and newlines', () => {
   assert.equal(shQuote("/tmp/a'b$(id)"), "'/tmp/a'\\''b$(id)'");
   assert.equal(batQuote('C:\\Users\\Иван\\100%\r\n"evil'), 'C:\\Users\\Иван\\100%%evil');
+});
+
+test('spawnHiddenCmd validates .cmd path and quotes metacharacters for VBScript/cmd', async t => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'vpp-cmd & (1)-'));
+  t.after(() => fsp.rm(root, { recursive: true, force: true }));
+
+  assert.throws(() => spawnHiddenCmd(path.join(root, 'not-cmd.txt'), () => {}), /Некорректный путь/);
+  assert.throws(() => spawnHiddenCmd(path.join(root, 'bad"quote.cmd'), () => {}), /Некорректный путь/);
+  assert.throws(() => spawnHiddenCmd(path.join(root, 'bad\ncmd.cmd'), () => {}), /Некорректный путь/);
+
+  const script = path.join(root, 'run.cmd');
+  const launched = [];
+  const vbs = spawnHiddenCmd(script, (cmd, args) => launched.push({ cmd, args }));
+  assert.equal(vbs, path.join(root, 'run.vbs'));
+  assert.equal(launched.length, 1);
+  assert.match(launched[0].cmd, /wscript\.exe$/i);
+  assert.deepEqual(launched[0].args, ['//B', '//Nologo', vbs]);
+  const content = fs.readFileSync(vbs, 'utf16le').replace(/^\uFEFF/, '');
+  assert.equal(content.trim(), `CreateObject("Wscript.Shell").Run "cmd.exe /d /s /c """"${script}""""", 0, False`);
 });

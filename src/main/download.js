@@ -6,7 +6,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
-const { fetchWithRetry, sha1File } = require('./util');
+const { fetchWithRetry, sha1File, abortableSleep } = require('./util');
 
 async function downloadFile(url, file, { sha1, sha256, size, signal, onBytes, attempts = 1 } = {}) {
   const dir = path.dirname(file);
@@ -16,7 +16,7 @@ async function downloadFile(url, file, { sha1, sha256, size, signal, onBytes, at
   for (let attempt = 1; ; attempt++) {
     let got = 0;
     try {
-      const res = await fetchWithRetry(url, { signal });
+      const res = await fetchWithRetry(url, { signal }, attempts > 1 ? 1 : 3);
       const hash = checksum ? crypto.createHash(sha256 ? 'sha256' : 'sha1') : null;
       const counter = new Transform({
         transform(chunk, _enc, done) {
@@ -39,6 +39,8 @@ async function downloadFile(url, file, { sha1, sha256, size, signal, onBytes, at
       await fsp.rm(tmp, { force: true }).catch(() => {});
       if (got) onBytes?.(-got);
       if (attempt === attempts || signal?.aborted) throw e;
+      if (e.status && e.status >= 400 && e.status < 500 && e.status !== 429) throw e;
+      if (!got && e.status !== undefined) await abortableSleep(600 * attempt, signal);
     }
   }
 }

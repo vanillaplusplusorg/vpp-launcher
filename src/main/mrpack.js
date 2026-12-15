@@ -47,7 +47,7 @@ function safeRel(rel) {
   const n = String(rel || '').replace(/\\/g, '/').replace(/\/+$/, '');
   const parts = n.split('/').filter(part => part && part !== '.');
   const top = (parts[0] || '').toLowerCase();
-  if (!parts.length || n.startsWith('/') || n.includes('..') || n.includes('\0') || n.includes(':') || PACK_DENY.has(top)
+  if (!parts.length || n.startsWith('/') || parts.includes('..') || n.includes('\0') || n.includes(':') || PACK_DENY.has(top)
     || parts.some(part => /[. ]$/.test(part) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i.test(part))) {
     throw new Error(`Небезопасный путь в сборке: ${rel}`);
   }
@@ -92,7 +92,6 @@ function pickMrpackFile(version) {
     filename: file.filename || 'pack.mrpack',
     size: file.size || 0,
     sha1: file.hashes?.sha1 || '',
-    sha512: file.hashes?.sha512 || '',
   };
 }
 
@@ -139,18 +138,21 @@ async function readIndexFromMrpack(mrpackPath) {
 // GNU tar (the `tar` on Arch and most Linux) cannot read a zip, and an .mrpack is a zip.
 // Read the two override folders ourselves. client-overrides is applied second, so it wins.
 // Files land in the game folder only after every entry has been read.
-async function applyOverrides(mrpackPath, root, { preserveSettings = false, preservedModIds = null } = {}) {
+async function applyOverrides(mrpackPath, root, {
+  preserveSettings = false, preservedModIds = null, prefixes = ['overrides/', 'client-overrides/'],
+} = {}) {
   const zip = await openZip(mrpackPath);
   const staging = path.join(root, 'launcher', 'mrpack-staging');
   await fsp.rm(staging, { recursive: true, force: true });
   await fsp.mkdir(staging, { recursive: true });
-  const applied = [];
+  const stagedSet = new Set();
+  const stagedOrder = [];
   const maxFile = 256 * 1048576;
   const maxTotal = 1024 * 1048576;
   let files = 0;
   let total = 0;
   try {
-    for (const prefix of ['overrides/', 'client-overrides/']) {
+    for (const prefix of prefixes) {
       for (const name of zip.entries.keys()) {
         const norm = name.replace(/\\/g, '/');
         if (!norm.startsWith(prefix) || norm.endsWith('/')) continue;
@@ -166,10 +168,14 @@ async function applyOverrides(mrpackPath, root, { preserveSettings = false, pres
         const dest = path.join(staging, ...rel.split('/'));
         await fsp.mkdir(path.dirname(dest), { recursive: true });
         await fsp.writeFile(dest, data);
-        applied.push(rel);
+        if (!stagedSet.has(rel)) {
+          stagedSet.add(rel);
+          stagedOrder.push(rel);
+        }
       }
     }
-    for (const rel of applied) {
+    const copied = [];
+    for (const rel of stagedOrder) {
       const staged = path.join(staging, ...rel.split('/'));
       if (preservedModIds?.size && isModJar(rel)) {
         const mod = await readModInfo(staged, { withIcon: false }).catch(() => null);
@@ -183,8 +189,9 @@ async function applyOverrides(mrpackPath, root, { preserveSettings = false, pres
       } catch (e) {
         if (!exclusive || e.code !== 'EEXIST') throw e;
       }
+      copied.push(rel);
     }
-    return applied;
+    return copied;
   } finally {
     await fsp.rm(staging, { recursive: true, force: true }).catch(() => {});
   }
@@ -333,7 +340,6 @@ async function installIndex(root, mrpackPath, {
     return {
       path: rel,
       sha1: f.hashes?.sha1 || '',
-      sha512: f.hashes?.sha512 || '',
       size: f.fileSize || f.file_size || 0,
       downloads,
     };
@@ -412,7 +418,8 @@ async function installIndex(root, mrpackPath, {
   const installed = [];
 
   if (missing.length) {
-    const total = missing.reduce((s, f) => s + (f.size || 0), 0) || missing.length;
+    const totalBytes = missing.reduce((s, f) => s + (f.size || 0), 0);
+    const total = totalBytes || missing.length;
     let done = 0;
     let files = 0;
     stage(`${label} · 0 из ${missing.length}`, { done: 0, total, files: 0, count: missing.length });
@@ -423,21 +430,32 @@ async function installIndex(root, mrpackPath, {
       const stageMod = modJar && preservedModIds.size > 0;
       const dest = stageMod ? path.join(mods.modsDir(root), `.pack-${crypto.randomUUID()}.tmp`) : abs;
       try {
-        await downloadFile(file.downloads[0], dest, {
-          sha1: file.sha1,
-          size: file.size || undefined,
-          signal,
-          attempts: 3,
-        onBytes: n => {
-          done += n;
-          stage(`${label} · ${files + 1} из ${missing.length}`, {
-            done: total ? done : files,
-            total: total || missing.length,
-            files,
-            count: missing.length,
-          });
-        },
-        });
+        let lastErr;
+        for (const url of file.downloads) {
+          try {
+            await downloadFile(url, dest, {
+              sha1: file.sha1,
+              size: file.size || undefined,
+              signal,
+              attempts: 3,
+              onBytes: n => {
+                done += n;
+                stage(`${label} · ${files + 1} из ${missing.length}`, {
+                  done: totalBytes ? Math.max(0, done) : files,
+                  total,
+                  files,
+                  count: missing.length,
+                });
+              },
+            });
+            lastErr = null;
+            break;
+          } catch (e) {
+            lastErr = e;
+            if (signal?.aborted) throw e;
+          }
+        }
+        if (lastErr) throw lastErr;
         if (modJar) {
           const mod = await readModInfo(dest, { withIcon: false }).catch(() => null);
           const modId = typeof mod?.info?.id === 'string' ? mod.info.id : '';
@@ -457,8 +475,8 @@ async function installIndex(root, mrpackPath, {
       }
       files++;
       stage(`${label} · ${files} из ${missing.length}`, {
-        done: total ? Math.min(done, total) : files,
-        total: total || missing.length,
+        done: totalBytes ? Math.min(done, total) : files,
+        total,
         files,
         count: missing.length,
       });
@@ -517,6 +535,8 @@ async function installJarZip(root, archive, mc) {
       if (norm.endsWith('/') || !/\.jar$/i.test(norm)) continue;
       const parts = norm.split('/');
       if (parts.some(part => !part || part === '.' || part === '..' || part === '__MACOSX' || part.startsWith('.'))) continue;
+      let cleanRel;
+      try { cleanRel = safeRel(norm); } catch { continue; }
       const entry = zip.entries.get(name);
       files += 1;
       total += entry?.uncompressed || 0;
@@ -525,7 +545,7 @@ async function installJarZip(root, archive, mc) {
       }
       const data = await readEntry(zip, name, maxFile);
       if (!data) throw new Error(`Не удалось прочитать файл сборки: ${norm}`);
-      const dest = path.join(staging, ...parts);
+      const dest = path.join(staging, ...cleanRel.split('/'));
       await fsp.mkdir(path.dirname(dest), { recursive: true });
       await fsp.writeFile(dest, data);
       jars.push(dest);
@@ -537,31 +557,61 @@ async function installJarZip(root, archive, mc) {
   }
 }
 
-async function installCurse(root, archive, manifest, report) {
+const RESERVED_NAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
+
+function safeCurseJarName(raw) {
+  const base = path.basename(String(raw || '')).replace(/[^\w.\-+() ]+/g, '_').replace(/^\.+|[. ]+$/g, '');
+  if (!base || !/\.jar$/i.test(base) || RESERVED_NAME.test(base)) return '';
+  return base;
+}
+
+async function installCurse(root, archive, manifest, mc, report) {
   const stage = (text, extra = {}) => report?.(text, extra);
-    const files = (manifest.files || []).filter(f => {
-      if (!f || f.required === false) return false;
-      return Number.isInteger(f.projectID) && f.projectID > 0 && Number.isInteger(f.fileID) && f.fileID > 0;
-    });
+  const files = (manifest.files || []).filter(f => {
+    if (!f || f.required === false) return false;
+    return Number.isInteger(f.projectID) && f.projectID > 0 && Number.isInteger(f.fileID) && f.fileID > 0;
+  });
   if (!files.length) throw new Error('В сборке CurseForge нет модов');
+  const staging = path.join(root, 'launcher', 'curse-staging');
+  await fsp.rm(staging, { recursive: true, force: true });
+  await fsp.mkdir(staging, { recursive: true });
   let downloaded = 0;
-  for (let i = 0; i < files.length; i++) {
-    const entry = files[i];
-    stage(`Ставим моды · ${i + 1} из ${files.length}`, { done: i, total: files.length });
-    const info = await curseforge.request(`/mods/${entry.projectID}/files/${entry.fileID}`);
-    const file = info?.data;
-    const filename = path.basename(String(file?.fileName || ''));
-    if (!file || !/\.jar$/i.test(filename)) continue;
-    const url = curseforge.fileUrl(file);
-    if (!url) continue;
-    const dest = path.join(mods.modsDir(root), filename);
-    const sha1 = (file.hashes || []).find(h => h.algo === 1)?.value || '';
-    if (await haveFile(dest, sha1, file.fileLength || null)) continue;
-    await downloadFile(url, dest, { sha1, size: file.fileLength || undefined, attempts: 3 });
-    downloaded++;
+  try {
+    const stagedJars = [];
+    for (let i = 0; i < files.length; i++) {
+      const entry = files[i];
+      stage(`Ставим моды · ${i + 1} из ${files.length}`, { done: i, total: files.length });
+      const info = await curseforge.request(`/mods/${entry.projectID}/files/${entry.fileID}`);
+      const file = info?.data;
+      const filename = safeCurseJarName(file?.fileName);
+      if (!file || !filename) continue;
+      const url = curseforge.fileUrl(file);
+      if (!url) continue;
+      const existing = path.join(mods.modsDir(root), filename);
+      const sha1 = (file.hashes || []).find(h => h.algo === 1)?.value || '';
+      if (await haveFile(existing, sha1, file.fileLength || null)) continue;
+      const tmpDest = path.join(staging, filename);
+      await downloadFile(url, tmpDest, { sha1, size: file.fileLength || undefined, attempts: 3 });
+      const mod = await readModInfo(tmpDest, { withIcon: false }).catch(() => null);
+      if (mod?.info?.id) {
+        stagedJars.push(tmpDest);
+      } else {
+        await fsp.mkdir(path.dirname(existing), { recursive: true });
+        await fsp.rename(tmpDest, existing);
+      }
+      downloaded++;
+    }
+    if (stagedJars.length) await mods.add(root, mc, stagedJars);
+  } finally {
+    await fsp.rm(staging, { recursive: true, force: true }).catch(() => {});
   }
   stage('Применяем конфиги сборки…');
-  await applyOverrides(archive, root);
+  let prefixes = ['overrides/', 'client-overrides/'];
+  if (typeof manifest.overrides === 'string' && manifest.overrides.trim()) {
+    const clean = safeRel(manifest.overrides);
+    prefixes = clean === 'overrides' ? ['overrides/', 'client-overrides/'] : [`${clean}/`];
+  }
+  await applyOverrides(archive, root, { prefixes });
   return {
     kind: 'curse',
     name: manifest.name || path.basename(archive),
@@ -595,7 +645,7 @@ async function installDropped(root, file, mc, report) {
     let manifest = null;
     try { manifest = JSON.parse(raw.toString('utf8')); } catch { manifest = null; }
     if (manifest?.manifestType === 'minecraftModpack' && Array.isArray(manifest.files)) {
-      return installCurse(root, file, manifest, report);
+      return installCurse(root, file, manifest, mc, report);
     }
   }
   const results = await installJarZip(root, file, mc);

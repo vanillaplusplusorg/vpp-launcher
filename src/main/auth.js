@@ -3,7 +3,7 @@
 const crypto = require('crypto');
 const fsp = require('fs/promises');
 const path = require('path');
-const { exists, fetchJson, fetchWithRetry } = require('./util');
+const { exists, abortableSleep, fetchJson, fetchWithRetry } = require('./util');
 
 // Prism Launcher's public Microsoft app. The old Xbox client id 00000000402b5328 is gone from
 // the Microsoft account directory (AADSTS700016). The player confirms a device code in the browser.
@@ -21,7 +21,6 @@ function authlibUrl(url) {
     return u.protocol === 'https:' && (
       host === 'authlib-injector.yushi.moe'
       || host === 'github.com'
-      || host === 'objects.githubusercontent.com'
       || host.endsWith('.githubusercontent.com')
     );
   } catch {
@@ -35,14 +34,17 @@ function dashed(id) {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
-function sleep(ms, signal) {
-  return new Promise((resolve, reject) => {
-    const t = setTimeout(resolve, ms);
-    if (!signal) return;
-    const stop = () => { clearTimeout(t); reject(Object.assign(new Error('Вход отменён'), { code: 'cancelled' })); };
-    if (signal.aborted) stop();
-    else signal.addEventListener('abort', stop, { once: true });
-  });
+function cancelledError() {
+  return Object.assign(new Error('Вход отменён'), { code: 'cancelled' });
+}
+
+async function sleep(ms, signal) {
+  try {
+    await abortableSleep(ms, signal);
+  } catch (e) {
+    if (signal?.aborted || e?.name === 'AbortError') throw cancelledError();
+    throw e;
+  }
 }
 
 function jwtPayload(token) {
@@ -119,7 +121,7 @@ async function jsonPost(url, body, headers, { signal } = {}) {
   return data;
 }
 
-async function exchangeMicrosoft(msToken) {
+async function exchangeMicrosoft(msToken, { signal } = {}) {
   const xbl = await jsonPost('https://user.auth.xboxlive.com/user/authenticate', {
     Properties: {
       AuthMethod: 'RPS',
@@ -128,20 +130,20 @@ async function exchangeMicrosoft(msToken) {
     },
     RelyingParty: 'http://auth.xboxlive.com',
     TokenType: 'JWT',
-  }, XBL_HEADERS);
+  }, XBL_HEADERS, { signal });
   const xsts = await jsonPost('https://xsts.auth.xboxlive.com/xsts/authorize', {
     Properties: { SandboxId: 'RETAIL', UserTokens: [xbl.Token] },
     RelyingParty: 'rp://api.minecraftservices.com/',
     TokenType: 'JWT',
-  }, XBL_HEADERS);
+  }, XBL_HEADERS, { signal });
   const uhs = xsts.DisplayClaims?.xui?.[0]?.uhs;
   if (!uhs || !xsts.Token) throw new Error('Xbox не выдал токен для Minecraft');
   const mc = await jsonPost('https://api.minecraftservices.com/authentication/login_with_xbox', {
     identityToken: `XBL3.0 x=${uhs};${xsts.Token}`,
-  });
+  }, undefined, { signal });
   const profileRes = await fetch('https://api.minecraftservices.com/minecraft/profile', {
     headers: { Authorization: `Bearer ${mc.access_token}` },
-    signal: withTimeout(),
+    signal: withTimeout(signal),
   });
   if (profileRes.status === 404 || profileRes.status === 403) {
     throw new Error('На этом аккаунте Microsoft нет Minecraft');
@@ -186,9 +188,11 @@ async function loginMicrosoft({ signal, onCode } = {}) {
         grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
         device_code: start.device_code,
       }, { signal });
-      return exchangeMicrosoft(token);
+      const next = await exchangeMicrosoft(token, { signal });
+      if (signal?.aborted) throw cancelledError();
+      return next;
     } catch (e) {
-      if (signal?.aborted) throw Object.assign(new Error('Вход отменён'), { code: 'cancelled' });
+      if (signal?.aborted) throw cancelledError();
       if (e.oauth === 'authorization_pending') continue;
       if (e.oauth === 'slow_down') {
         interval += 5000;
@@ -386,19 +390,24 @@ async function postSkin(account, buf, variant) {
   return { ...account, skinUrl: bustSkin(elyUrl) };
 }
 
-async function uploadSkin(account, file) {
+async function uploadSkin(account, file, { onRefresh, inspect = inspectSkin } = {}) {
   if (!account || (account.type !== 'microsoft' && account.type !== 'ely')) {
     throw new Error('Сменить скин можно у лицензии Microsoft и у Ely.by');
   }
+  const st = await fsp.stat(file);
+  if (!st.isFile() || st.size === 0 || st.size > 512 * 1024) {
+    throw new Error('Файл скина пустой или слишком большой');
+  }
   const buf = await fsp.readFile(file);
-  if (!buf.length || buf.length > 512 * 1024) throw new Error('Файл скина пустой или слишком большой');
-  const variant = inspectSkin(buf);
+  const variant = inspect(buf);
   let fresh = await freshen(account);
+  if (fresh !== account) await onRefresh?.(fresh);
   try {
     return await postSkin(fresh, buf, variant);
   } catch (e) {
     if (e.status !== 401 && e.status !== 403) throw e;
     fresh = fresh.type === 'ely' ? await refreshEly(fresh) : await refreshMicrosoft(fresh);
+    await onRefresh?.(fresh);
     return postSkin(fresh, buf, variant);
   }
 }
@@ -440,4 +449,4 @@ async function ensureAuthlib(root, signal) {
   return file;
 }
 
-module.exports = { loginEly, loginMicrosoft, freshen, ensureAuthlib, dashed, withSkin, uploadSkin, authlibUrl };
+module.exports = { loginEly, loginMicrosoft, freshen, ensureAuthlib, withSkin, uploadSkin, authlibUrl };

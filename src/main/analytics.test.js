@@ -121,3 +121,31 @@ test('without consent, without config or on a network error nothing is sent', as
   assert.equal(await analytics.gameStarted({ config: CONFIG, settings: fakeSettings({ analytics: true, clientId: '11111111-2222-3333-4444-555555555555', gpu: 'x' }), minecraft: '26.2' }), false);
   assert.equal(calls.length, 1);
 });
+
+test('sb_publishable keys omit Bearer header and crash exit codes / durations fit schema bounds', async t => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push({ url, options });
+    return { ok: true };
+  });
+  const pubCfg = {
+    analytics: { supabase: 'https://abcdefghijk.supabase.co', anonKey: 'sb_publishable_1234567890abcdef' },
+  };
+  const legacyCfg = CONFIG;
+  const settings = fakeSettings({ analytics: true, clientId: '11111111-2222-3333-4444-555555555555', gpu: 'x' });
+
+  await analytics.gameEnded({ config: pubCfg, settings, durationS: 9999999, exitCode: 0xC0000005, crashed: true });
+  await analytics.gameEnded({ config: legacyCfg, settings, durationS: -5, exitCode: 0, crashed: false });
+
+  assert.equal(calls[0].options.headers.apikey, pubCfg.analytics.anonKey);
+  assert.equal(Object.hasOwn(calls[0].options.headers, 'Authorization'), false);
+  assert.equal(calls[1].options.headers.Authorization, `Bearer ${legacyCfg.analytics.anonKey}`);
+
+  const row0 = JSON.parse(calls[0].options.body)[0];
+  assert.equal(row0.duration_s, 604800);
+  assert.equal(row0.exit_code, -1073741819);
+  assert.ok(row0.exit_code <= 2147483647 && row0.exit_code >= -2147483648);
+  const row1 = JSON.parse(calls[1].options.body)[0];
+  assert.equal(row1.duration_s, 0);
+  assert.equal(row1.exit_code, 0);
+});

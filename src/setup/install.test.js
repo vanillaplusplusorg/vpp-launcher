@@ -84,3 +84,18 @@ test('install.json persists chosen gameDir and survives reinstall', async t => {
   await installTrustedZip(target, target, 'dummy.zip', unpack);
   assert.equal(readInstallGameDir(target), path.resolve(custom));
 });
+
+test('installTrustedZip handles missing exe, active lock, and control chars in targetDir', async t => {
+  const { root, target } = await fixture(t);
+  await assert.rejects(
+    installTrustedZip(target, target, 'dummy.zip', async () => {}),
+    /не найден Vanilla\+\+\.exe/,
+  );
+
+  const lock = target + '.install-lock';
+  await fs.mkdir(lock);
+  await assert.rejects(installTrustedZip(target, target, 'dummy.zip', unpack), /Установка уже идёт/);
+  await fs.rmdir(lock);
+
+  assert.throws(() => targetDir(path.join(root, 'bad\nname'), target), /Некорректный путь/);
+});

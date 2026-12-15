@@ -899,7 +899,7 @@ function registerIpc() {
   });
   const dragIcon = nativeImage.createFromPath(path.join(APP_ROOT, 'build', 'icon.png')).resize({ width: 40 });
   handle('screenshots:drag', name => {
-    win.webContents.startDrag({ file: screenshots.filePath(gameRoot(), name), icon: dragIcon });
+    if (win && !win.isDestroyed()) win.webContents.startDrag({ file: screenshots.filePath(gameRoot(), name), icon: dragIcon });
   });
   handle('logs:follow', id => followLog(id));
   handle('logs:stop', () => { stopLogFollow(); return true; });
@@ -918,14 +918,18 @@ function registerIpc() {
   handle('auth:ely', async (username, password) => publicAccount(rememberAccount(await auth.loginEly(username, password))));
   handle('auth:microsoft', async () => {
     msAbort?.abort();
-    msAbort = new AbortController();
-    return publicAccount(rememberAccount(await auth.loginMicrosoft({
-      signal: msAbort.signal,
+    const localAbort = new AbortController();
+    msAbort = localAbort;
+    const account = await auth.loginMicrosoft({
+      signal: localAbort.signal,
       onCode: info => {
+        if (info.userCode) clipboard.writeText(String(info.userCode).trim());
         send('auth:device', info);
         if (info.verificationUri) shell.openExternal(info.verificationUri).catch(() => {});
       },
-    })));
+    });
+    if (localAbort.signal.aborted) throw new Error('Вход отменён');
+    return publicAccount(rememberAccount(account));
   });
   handle('auth:microsoft-cancel', () => msAbort?.abort());
   handle('skin:image', async url => {
@@ -945,7 +949,9 @@ function registerIpc() {
     if (!account || (account.type !== 'microsoft' && account.type !== 'ely')) {
       throw new Error('Сменить скин можно у лицензии Microsoft и у Ely.by');
     }
-    return publicAccount(rememberAccount(await auth.uploadSkin(account, file)));
+    return publicAccount(rememberAccount(await auth.uploadSkin(account, file, {
+      onRefresh: refreshed => { rememberAccount(refreshed); },
+    })));
   });
   handle('analytics:answer', on => {
     settings.update({ consentAsked: true, analytics: !!on });
@@ -994,10 +1000,11 @@ app.whenReady().then(() => {
     const root = path.join(__dirname, '..', '..');
     const info = {
       gameDir: gameRoot(),
+      javaPath: settings.get().javaPath || '',
       sakura: pathToFileURL(path.join(root, 'src', 'setup', 'assets', 'backdrop.jpg')).href,
     };
     if (process.argv.includes('--silent')) {
-      uninstall.run({ wipe: false, gameDir: info.gameDir }).catch(() => app.quit());
+      uninstall.run({ wipe: false, gameDir: info.gameDir, javaPath: info.javaPath }).catch(() => app.quit());
       return;
     }
     uninstall.open(info);

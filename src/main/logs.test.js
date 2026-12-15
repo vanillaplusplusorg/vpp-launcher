@@ -28,7 +28,21 @@ test('flattenLog4j preserves Throwable stack traces and handles truncated heads 
   assert.equal(flattenLog4j(withStack), '[net.mc/ERROR]: Boom\njava.lang.NPE\n\tat Foo.bar(Foo.java:1)');
   const truncated = '<log4j:Message><![CDATA[partial]]></log4j:Message></log4j:Event>';
   assert.equal(flattenLog4j(truncated), 'partial');
+  const mixed = `${truncated}<log4j:Event logger="a" level="INFO"><log4j:Message><![CDATA[next]]></log4j:Message></log4j:Event>`;
+  assert.equal(flattenLog4j(mixed), 'partial\n[a/INFO]: next');
   const start = Date.now();
   flattenLog4j('<log4j:Event level="INFO"><log4j:Message><![CDATA[hi]]></log4j:Message>' + 'a'.repeat(100000));
   assert.ok(Date.now() - start < 200);
+});
+
+test('takeLogLines flushes plain lines before open XML tags and avoids freezing on >64KB unclosed XML', () => {
+  const s = { pending: '' };
+  assert.equal(takeLogLines(s, 'output', 'boot line\n<log4j:Event level="INFO">'), 'boot line\n');
+  assert.equal(s.pending, '<log4j:Event level="INFO">');
+
+  const unclosed = { pending: '' };
+  const big = '<log4j:Event level="INFO">' + 'x'.repeat(70 * 1024) + '\n';
+  const out = takeLogLines(unclosed, 'output', big);
+  assert.ok(out.length > 0);
+  assert.equal(unclosed.pending, '');
 });

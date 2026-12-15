@@ -17,8 +17,8 @@
     "icon": "java scripts/MakeIcon.java",
     "dist": "node scripts/dist.js",
     "dist:dir": "electron-builder --win --dir",
-    "build:mac": "electron-builder --mac pkg zip",
-    "dist:linux": "electron-builder --linux AppImage deb pacman tar.gz",
+    "build:mac": "node scripts/dist.js",
+    "dist:linux": "node scripts/dist.js",
     "test:install": "node scripts/test-install.js"
   },
   "build": {

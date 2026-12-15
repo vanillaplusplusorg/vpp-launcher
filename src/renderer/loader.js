@@ -3,7 +3,7 @@
   'use strict';
 
   const api = window.vanilla;
-  const { rgbToHsl, hslToRgb, accentText, petalShade, buttonText } = window.launcherColors;
+  const { rgbToHsl, hslToRgb, rgbToHsv, hsvToRgb, accentText, petalShade, buttonText } = window.launcherColors;
   const $ = (s, root = document) => root.querySelector(s);
   const $$ = (s, root = document) => [...root.querySelectorAll(s)];
   const win = $('#win');
@@ -23,6 +23,31 @@
     if (mb >= 1) return mb.toFixed(1).replace('.', ',') + ' МБ';
     return Math.max(1, Math.round(bytes / 1024)) + ' КБ';
   };
+  const initialsOf = name => String(name || '?').replace(/[^A-Za-zА-Яа-я0-9 ]/g, '').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
+  const letterIcon = (name, letters = initialsOf(name)) => {
+    const h = hueOf(name);
+    return `<span class="row-icon" style="background:linear-gradient(135deg,hsl(${h} 42% 40%),hsl(${(h + 40) % 360} 46% 26%))">${esc(letters)}</span>`;
+  };
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        ta.remove();
+        return ok;
+      } catch {
+        return false;
+      }
+    }
+  }
 
   // ------------------------------------------------------------------ offline names → stock skins
 
@@ -86,7 +111,6 @@
   function paintFace(el, name, skinUrl) {
     const stock = `url(assets/skins/${skinOf(name || 'Steve')}.png)`;
     const applyStock = () => {
-      el.dataset.classic = '';
       el.style.backgroundSize = '';
       el.style.backgroundPosition = '';
       el.style.backgroundImage = `${stock}, ${stock}`;
@@ -115,7 +139,6 @@
       if (el.dataset.skin !== src) return;
       const url = `url("${src.replace(/["\\\r\n]/g, '')}")`;
       const classic = img.naturalHeight * 2 <= img.naturalWidth;
-      el.dataset.classic = classic ? '1' : '';
       if (classic) {
         el.style.backgroundSize = 'calc(var(--s) * 8) calc(var(--s) * 4)';
         el.style.backgroundPosition = 'calc(var(--s) * -1) calc(var(--s) * -1)';
@@ -445,10 +468,7 @@
     placeWash();
     $$('.page').forEach(p => {
       const on = p.dataset.page === page;
-      if (on && !p.classList.contains('on')) {
-        p.classList.remove('on');
-        void p.offsetWidth;
-      }
+      if (on && !p.classList.contains('on')) void p.offsetWidth;
       p.classList.toggle('on', on);
     });
     win.classList.toggle('paned', page !== 'home');
@@ -507,6 +527,7 @@
     const el = $(`.page[data-page="${page}"] [data-status]`);
     if (!el) return;
     clearTimeout(statusTimers[page]);
+    el.getAnimations().forEach(a => a.cancel());
     el.innerHTML = `<span class="chip-ic">${icon(ic)}</span><span>${esc(text)}</span>`;
   }
 
@@ -582,9 +603,7 @@
 
   function modIcon(m) {
     if (m.icon) return `<span class="row-icon has-img"><img src="${esc(m.icon)}" alt=""></span>`;
-    const h = hueOf(m.name);
-    const letters = m.name.replace(/[^A-Za-zА-Яа-я0-9 ]/g, '').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
-    return `<span class="row-icon" style="background:linear-gradient(135deg,hsl(${h} 42% 40%),hsl(${(h + 40) % 360} 46% 26%))">${esc(letters)}</span>`;
+    return letterIcon(m.name);
   }
 
   function modRow(m) {
@@ -650,19 +669,22 @@
     countMods();
   }
 
-  function countMods() {
-    const on = state.mods.filter(m => m.enabled).length;
-    const text = `${on} ${plural(on, 'мод', 'мода', 'модов')}`;
-    $$('[data-mods-text]').forEach(el => el.textContent = text);
-    const nav = $('#navMods');
-    if (nav.textContent !== String(on)) {
-      nav.textContent = on;
+  function bumpCount(nav, n) {
+    if (nav && nav.textContent !== String(n)) {
+      nav.textContent = n;
       nav.classList.remove('bump');
       void nav.offsetWidth;
       nav.classList.add('bump');
     }
+  }
+
+  function countMods() {
+    const on = state.mods.filter(m => m.enabled).length;
+    const text = `${on} ${plural(on, 'мод', 'мода', 'модов')}`;
+    $$('[data-mods-text]').forEach(el => el.textContent = text);
+    bumpCount($('#navMods'), on);
     const label = $('[data-group="user"] span', modList);
-    if (label) label.textContent = state.mods.length;
+    if (label) label.textContent = $('[data-box="user"]', modList)?.children.length ?? state.mods.length;
   }
 
   async function loadMods() {
@@ -672,12 +694,12 @@
       ...b, key: b.id, builtin: true, enabled: true,
       description: b.size ? 'Нужен модам Fabric' : 'Скачается при первом запуске',
     }));
-    showBuild();
+    countMods();
   }
 
   // Refresh external mod changes without resetting scroll position.
   let modsSignature = '';
-  const signature = () => JSON.stringify(allMods().map(m => [m.key, m.enabled, m.version, m.size]));
+  const signature = () => JSON.stringify(allMods().map(m => [m.key, m.enabled, m.version, m.size, m.warn || '']));
   async function refreshMods(arrivals = []) {
     try {
       const before = new Set(state.mods.map(m => m.key));
@@ -686,7 +708,6 @@
       if (now === modsSignature && !arrivals.length) return;
       modsSignature = now;
       if (shelves.mods.source === 'installed') renderMods();
-      else countMods();
       for (const m of state.mods) {
         if (!before.has(m.key) && arrivals.includes(m.key)) {
           const wrap = $(`.row-wrap[data-id="${CSS.escape(m.key)}"]`, modList);
@@ -704,26 +725,35 @@
     if (!wrap) return;
     const m = state.mods.find(x => x.key === wrap.dataset.id);
     if (!m) return;
-    if (e.target.closest('[data-mod-toggle]')) {
+    const toggleBtn = e.target.closest('[data-mod-toggle]');
+    const removeBtn = e.target.closest('[data-mod-remove]');
+    if (toggleBtn) {
+      if (toggleBtn.disabled) return;
       const on = !m.enabled;
+      toggleBtn.disabled = true;
       try {
         await api.mods.toggle(m.file, on);
       } catch (err) {
+        toggleBtn.disabled = false;
         status('mods', 'warn', `Не получилось: ${err.message}`, 'warn');
         return;
       }
+      toggleBtn.disabled = false;
       m.enabled = on;
-      e.target.closest('[data-mod-toggle]').classList.toggle('on', on);
+      toggleBtn.classList.toggle('on', on);
       wrap.firstElementChild.classList.toggle('off', !on);
       if (on) effects(wrap.firstElementChild, { shine: false });
       status('mods', on ? 'check' : 'minus', on ? `«${m.name}» включён` : `«${m.name}» выключен - при запуске он не загрузится`, on ? 'good' : '');
       countMods();
       modsSignature = signature();
-    } else if (e.target.closest('[data-mod-remove]')) {
+    } else if (removeBtn) {
+      if (removeBtn.disabled) return;
+      removeBtn.disabled = true;
       let token;
       try {
         token = await api.mods.remove(m.file);
       } catch (err) {
+        removeBtn.disabled = false;
         status('mods', 'warn', `Не получилось удалить: ${err.message}`, 'warn');
         return;
       }
@@ -734,21 +764,40 @@
       undo.className = 'undo';
       undo.innerHTML = `${icon('undo')}Вернуть`;
       undo.onclick = async () => {
+        if (undo.disabled) return;
+        undo.disabled = true;
         try {
           await api.mods.restore(token);
           await refreshMods([m.key]);
           status('mods', 'undo', `«${m.name}» снова на месте`, 'good');
         } catch (err) {
+          undo.disabled = false;
           status('mods', 'warn', `Не вернулся: ${err.message}`, 'warn');
         }
       };
       status('mods', 'trash', `«${m.name}» удалён`, 'bad', undo);
-      setTimeout(countMods, 450);
     }
   });
 
+  function reportModBatch(results, emptyWarn = false) {
+    const added = (results || []).filter(r => !r.error);
+    const failed = (results || []).filter(r => r.error);
+    if (added.length === 1) {
+      status('mods', 'plus', added[0].replaced ? `«${added[0].name}» обновлён` : `Мод «${added[0].name}» добавлен`, 'good');
+    } else if (added.length > 1) {
+      status('mods', 'plus', `Добавлено ${added.length} ${plural(added.length, 'мод', 'мода', 'модов')}`, 'good');
+    } else if (emptyWarn) {
+      status('mods', 'warn', 'В архиве не нашлось модов Fabric', 'warn');
+    }
+    if (failed.length) {
+      setTimeout(() => status('mods', 'warn', `«${failed[0].file}» - ${failed[0].error}`, 'warn'), added.length ? 1400 : 0);
+    }
+    return added;
+  }
+
   async function addFiles(paths) {
     if (!paths.length) return;
+    if (shelves.mods.source !== 'installed') setShelfSource('mods', 'installed');
     let results;
     try {
       results = await api.mods.add(paths);
@@ -757,16 +806,8 @@
       return;
     }
     const added = results.filter(r => !r.error);
-    const failed = results.filter(r => r.error);
     await refreshMods(added.map(r => r.file));
-    if (added.length === 1) {
-      status('mods', 'plus', added[0].replaced ? `«${added[0].name}» обновлён` : `Мод «${added[0].name}» добавлен`, 'good');
-    } else if (added.length > 1) {
-      status('mods', 'plus', `Добавлено ${added.length} ${plural(added.length, 'мод', 'мода', 'модов')}`, 'good');
-    }
-    if (failed.length) {
-      setTimeout(() => status('mods', 'warn', `«${failed[0].file}» - ${failed[0].error}`, 'warn'), added.length ? 1400 : 0);
-    }
+    reportModBatch(results);
   }
 
   function packNote(result) {
@@ -787,12 +828,7 @@
       off();
       await refreshMods();
       if (result.kind === 'jars') {
-        const added = (result.results || []).filter(r => !r.error);
-        const failed = (result.results || []).filter(r => r.error);
-        if (added.length === 1) status('mods', 'plus', added[0].replaced ? `«${added[0].name}» обновлён` : `Мод «${added[0].name}» добавлен`, 'good');
-        else if (added.length) status('mods', 'plus', `Добавлено ${added.length} ${plural(added.length, 'мод', 'мода', 'модов')}`, 'good');
-        else status('mods', 'warn', 'В архиве не нашлось модов Fabric', 'warn');
-        if (failed.length) setTimeout(() => status('mods', 'warn', `«${failed[0].file}» - ${failed[0].error}`, 'warn'), added.length ? 1400 : 0);
+        reportModBatch(result.results, true);
         return;
       }
       const note = packNote(result);
@@ -851,9 +887,10 @@
     if (pictures.length) loadBackground(api.pathOf(pictures[0]));
     if (rest.length) {
       const startPage = state.page;
+      const toShelf = startPage === 'packs' || startPage === 'shaders';
       const jars = rest.filter(f => /\.jar$/i.test(f.name));
-      const packs = rest.filter(f => /\.mrpack$/i.test(f.name) || (startPage === 'mods' && /\.zip$/i.test(f.name)));
-      const zips = rest.filter(f => /\.zip$/i.test(f.name) && !packs.includes(f));
+      const packs = rest.filter(f => /\.mrpack$/i.test(f.name) || (!toShelf && /\.zip$/i.test(f.name)));
+      const zips = rest.filter(f => /\.zip$/i.test(f.name) && toShelf);
       if (jars.length && !packs.length) {
         show('mods');
         setTimeout(() => addFiles(jars.map(f => api.pathOf(f)).filter(Boolean)), 250);
@@ -864,9 +901,8 @@
         setTimeout(() => addDropped(paths), 250);
       }
       if (zips.length) {
-        const page = startPage === 'shaders' ? 'shaders' : 'packs';
-        show(page);
-        setTimeout(() => addLocal(page, zips.map(f => api.pathOf(f)).filter(Boolean)), 250);
+        show(startPage);
+        setTimeout(() => addLocal(startPage, zips.map(f => api.pathOf(f)).filter(Boolean)), 250);
       }
     }
   });
@@ -906,6 +942,7 @@
         preview.className = 'screenshot-thumb';
         preview.draggable = true;
         preview.dataset.screenshot = name;
+        preview.dataset.url = url;
         preview.setAttribute('aria-label', `Открыть ${name}`);
         const image = document.createElement('img');
         image.loading = 'lazy';
@@ -914,13 +951,6 @@
         image.alt = '';
         image.src = url;
         preview.append(image);
-        preview.addEventListener('click', () => {
-          $('#screenshotTitle').textContent = name;
-          screenshotStatus.textContent = '';
-          screenshotImage.dataset.screenshot = name;
-          screenshotImage.src = url;
-          screenshotPreview.showModal();
-        });
 
         const footer = document.createElement('div');
         footer.className = 'screenshot-caption';
@@ -930,10 +960,10 @@
         const copy = document.createElement('button');
         copy.type = 'button';
         copy.className = 'icon-btn';
+        copy.dataset.copy = name;
         copy.title = 'Копировать изображение';
         copy.setAttribute('aria-label', `Копировать ${name}`);
         copy.innerHTML = icon('copy');
-        copy.addEventListener('click', () => copyScreenshot(name));
         footer.append(title, copy);
         card.append(preview, footer);
         return card;
@@ -948,6 +978,18 @@
     }
   }
 
+  screenshotsGrid.addEventListener('click', e => {
+    const copy = e.target.closest('[data-copy]');
+    if (copy) { copyScreenshot(copy.dataset.copy); return; }
+    const thumb = e.target.closest('.screenshot-thumb');
+    if (!thumb) return;
+    const name = thumb.dataset.screenshot;
+    $('#screenshotTitle').textContent = name;
+    screenshotStatus.textContent = '';
+    screenshotImage.dataset.screenshot = name;
+    screenshotImage.src = thumb.dataset.url;
+    screenshotPreview.showModal();
+  });
   screenshotsRefresh.addEventListener('click', loadScreenshots);
   $('#screenshotClose').addEventListener('click', () => screenshotPreview.close());
   $('#screenshotCopy').addEventListener('click', () => copyScreenshot(screenshotImage.dataset.screenshot));
@@ -956,7 +998,7 @@
     screenshotStatus.textContent = 'Не удалось открыть скриншот. Попробуйте обновить список.';
   });
   document.addEventListener('dragstart', e => {
-    const name = e.target.closest('[data-screenshot]')?.dataset.screenshot;
+    const name = e.target instanceof Element ? e.target.closest('[data-screenshot]')?.dataset.screenshot : '';
     if (!name) return;
     e.preventDefault();
     api.screenshots.drag(name).catch(e => {
@@ -1021,7 +1063,7 @@
     const maxPaint = 2500;
     const paint = matched.length > maxPaint ? matched.slice(-maxPaint) : matched;
     const head = matched.length > maxPaint
-      ? `<div class="log-empty" style="padding:8px 0 12px">Показаны последние ${maxPaint} из ${matched.length}</div>`
+      ? `<div class="log-note">Показаны последние ${maxPaint} из ${matched.length}</div>`
       : '';
     view.innerHTML = head + paint.map(colorizeLogLine).join('');
     logState.lines = paint.length;
@@ -1107,21 +1149,10 @@
       status('logs', 'warn', 'Лог пуст', 'warn');
       return;
     }
-    try {
-      await navigator.clipboard.writeText(textToCopy);
+    if (await copyText(textToCopy)) {
       status('logs', 'check', q ? 'Отфильтрованные строки скопированы' : 'Лог скопирован в буфер', 'good');
-    } catch {
-      try {
-        const ta = document.createElement('textarea');
-        ta.value = textToCopy;
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        ta.remove();
-        status('logs', 'check', q ? 'Отфильтрованные строки скопированы' : 'Лог скопирован в буфер', 'good');
-      } catch (e) {
-        status('logs', 'warn', 'Не удалось скопировать', 'warn');
-      }
+    } else {
+      status('logs', 'warn', 'Не удалось скопировать', 'warn');
     }
   });
   $('#logView').addEventListener('scroll', () => {
@@ -1129,9 +1160,9 @@
     logState.stickBottom = view.scrollHeight - view.scrollTop - view.clientHeight < 48;
   });
   api.logs.onChunk(payload => {
-    if (state.page !== 'logs' || payload.id !== logState.id || !payload.text) return;
+    if (state.page !== 'logs' || payload.id !== logState.id || (!payload.reset && !payload.text)) return;
     if (payload.reset) {
-      logState.text = payload.text;
+      logState.text = payload.text || '';
       renderLogView();
       return;
     }
@@ -1174,9 +1205,8 @@
   }
 
   function catalogIcon(hit) {
-    const letters = hit.name.replace(/[^A-Za-zА-Яа-я0-9 ]/g, '').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
     const img = /^https:\/\//.test(hit.icon) ? `<img src="${esc(hit.icon)}" alt="">` : '';
-    return `<span class="row-icon web">${esc(letters)}${img}</span>`;
+    return `<span class="row-icon web">${esc(initialsOf(hit.name))}${img}</span>`;
   }
 
   function wireIcons(root) {
@@ -1241,13 +1271,15 @@
       );
       if (seq !== shelf.seq || shelf.source === 'installed') return;
       const hits = pageResult.hits || [];
-      if (append && !hits.length) {
+      const seen = new Set(append ? shelf.hits.map(h => h.id) : []);
+      const fresh = append ? hits.filter(h => !seen.has(h.id)) : hits;
+      if (append && !fresh.length) {
         shelf.total = shelf.hits.length;
         return;
       }
       const from = shelf.hits.length;
-      shelf.total = pageResult.total || hits.length;
-      shelf.hits = append ? shelf.hits.concat(hits) : hits;
+      shelf.total = Math.min(pageResult.total || fresh.length, 5000);
+      shelf.hits = append ? shelf.hits.concat(fresh) : fresh;
       renderRemote(page, append ? from : 0);
       if (shelf.hits.length < shelf.total && list.clientHeight > 0 && list.scrollHeight <= list.clientHeight + 4) {
         shelf.loading = false;
@@ -1365,23 +1397,16 @@
     const items = state[stateKey[page]] || [];
     const on = items.filter(item => item.enabled).length;
     const nav = page === 'packs' ? $('#navPacks') : $('#navShaders');
-    if (nav && nav.textContent !== String(on)) {
-      nav.textContent = on;
-      nav.classList.remove('bump');
-      void nav.offsetWidth;
-      nav.classList.add('bump');
-    }
+    bumpCount(nav, on);
   }
 
   function shelfRow(page, item) {
     const wrap = document.createElement('div');
     wrap.className = 'row-wrap';
     wrap.dataset.file = item.file;
-    const letters = item.name.replace(/[^A-Za-zА-Яа-я0-9 ]/g, '').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
-    const h = hueOf(item.name);
     wrap.innerHTML = `
       <div class="row ${item.enabled ? '' : 'off'}">
-        <span class="row-icon" style="background:linear-gradient(135deg,hsl(${h} 42% 40%),hsl(${(h + 40) % 360} 46% 26%))">${esc(letters)}</span>
+        ${letterIcon(item.name)}
         <div class="row-text">
           <div class="row-title"><span class="name">${esc(item.name)}</span>${item.enabled ? '<span class="pill accent">включён</span>' : ''}</div>
           <div class="row-sub">${esc(item.description || item.file)}</div>
@@ -1423,6 +1448,7 @@
 
   async function addLocal(page, paths) {
     if (!paths.length) return;
+    if (shelves[page].source !== 'installed') setShelfSource(page, 'installed');
     try {
       const results = await api.packs.add(SHELF[page].kind, paths);
       const added = results.filter(r => !r.error);
@@ -1454,8 +1480,7 @@
   function paintPreviewIcon(url, name) {
     const el = $('#previewIcon');
     const seq = previewState.seq;
-    const letters = String(name || '?').replace(/[^A-Za-zА-Яа-я0-9 ]/g, '').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
-    el.replaceChildren(document.createTextNode(letters));
+    el.replaceChildren(document.createTextNode(initialsOf(name)));
     if (!/^https:\/\//.test(url || '')) return;
     const img = new Image();
     img.alt = '';
@@ -1503,6 +1528,7 @@
     $('#previewShots').replaceChildren();
     $('#previewVersions').innerHTML = '<div class="list-empty">Загружаем версии…</div>';
     $('#previewInstall').disabled = true;
+    $('#previewInstall').textContent = 'Скачать выбранную версию';
     paintPreviewIcon(hit.icon, hit.name);
     try {
       const detail = await api.catalog.project(hit.source, SHELF[page].kind, hit.id);
@@ -1561,14 +1587,20 @@
       }
       const item = (state[stateKey[page]] || []).find(entry => entry.file === wrap.dataset.file);
       if (!item) return;
-      if (e.target.closest('[data-shelf-toggle]')) {
+      const toggleBtn = e.target.closest('[data-shelf-toggle]');
+      const removeBtn = e.target.closest('[data-shelf-remove]');
+      if (toggleBtn) {
+        if (toggleBtn.disabled) return;
         const on = !item.enabled;
+        toggleBtn.disabled = true;
         try {
           await api.packs.toggle(SHELF[page].kind, item.file, on);
         } catch (err) {
+          toggleBtn.disabled = false;
           status(page, 'warn', err.message, 'warn');
           return;
         }
+        toggleBtn.disabled = false;
         if (page === 'shaders' && on) {
           for (const other of state.shaders) other.enabled = other === item;
         }
@@ -1577,11 +1609,14 @@
         const turned = $(`.row-wrap[data-file="${CSS.escape(item.file)}"] .row`, $(spec.list));
         if (turned && on) effects(turned, { shine: false });
         status(page, on ? 'check' : 'minus', on ? `«${item.name}» включён` : `«${item.name}» выключен`, on ? 'good' : '');
-      } else if (e.target.closest('[data-shelf-remove]')) {
+      } else if (removeBtn) {
+        if (removeBtn.disabled) return;
+        removeBtn.disabled = true;
         let token;
         try {
           token = await api.packs.remove(SHELF[page].kind, item.file);
         } catch (err) {
+          removeBtn.disabled = false;
           status(page, 'warn', err.message, 'warn');
           return;
         }
@@ -1591,11 +1626,14 @@
         undo.className = 'undo';
         undo.innerHTML = `${icon('undo')}Вернуть`;
         undo.onclick = async () => {
+          if (undo.disabled) return;
+          undo.disabled = true;
           try {
             await api.packs.restore(SHELF[page].kind, token);
             await refreshShelf(page);
             status(page, 'undo', `«${item.name}» снова на месте`, 'good');
           } catch (err) {
+            undo.disabled = false;
             status(page, 'warn', err.message, 'warn');
           }
         };
@@ -1632,7 +1670,6 @@
     ely: 'Ник или почта Ely.by. Пароль не сохраняется - только сессия. На лицензионный сервер так не зайти',
     microsoft: 'Лицензионный Minecraft. Браузер откроется сам, код появится здесь',
   };
-  let buildText = 'Vanilla++';
 
   function kindOf(a) { return KIND[a?.type] || 'Офлайн'; }
 
@@ -1867,17 +1904,21 @@
     }
   });
 
-  $('#copyUuid').addEventListener('click', e => {
+  $('#copyUuid').addEventListener('click', async e => {
     const uuid = e.currentTarget.dataset.uuid;
     if (!uuid) return;
-    navigator.clipboard?.writeText(uuid).catch(() => {});
-    status('accounts', 'copy', `UUID скопирован: ${uuid}`);
+    if (await copyText(uuid)) status('accounts', 'copy', `UUID скопирован: ${uuid}`);
+    else status('accounts', 'warn', 'Не удалось скопировать UUID', 'warn');
   });
 
   function setAccKind(kind) {
     setSeg($('#accKind'), kind);
     $$('.acc-panel').forEach(p => p.classList.toggle('on', p.dataset.kind === kind));
-    $('#nickHint').textContent = HINTS[kind] || HINTS.offline;
+    if (kind === 'offline') checkNick();
+    else {
+      nickHint.classList.remove('bad');
+      nickHint.textContent = HINTS[kind] || HINTS.offline;
+    }
   }
   $('#accKind').addEventListener('click', e => {
     const b = e.target.closest('button');
@@ -1909,11 +1950,11 @@
   let msBusy = false;
   let msUserCode = '';
 
-  function copyMsCode() {
+  async function copyMsCode() {
     const code = msUserCode || ($('#msCode').textContent || '').trim();
     if (!code || code === 'Ждём код…') return;
-    navigator.clipboard?.writeText(code).catch(() => {});
-    status('accounts', 'copy', `Код скопирован: ${code}`);
+    if (await copyText(code)) status('accounts', 'copy', `Код скопирован: ${code}`);
+    else status('accounts', 'warn', 'Не удалось скопировать код', 'warn');
   }
 
   $('#msCode').addEventListener('click', copyMsCode);
@@ -1935,7 +1976,7 @@
       $('#msCode').textContent = msUserCode || 'Ждём код…';
       $('#msCode').disabled = !msUserCode;
       $('#msLink').textContent = (info.verificationUri || 'https://www.microsoft.com/link').replace(/^https?:\/\//, '');
-      if (msUserCode) copyMsCode();
+      if (msUserCode) status('accounts', 'copy', `Код скопирован: ${msUserCode}`);
     });
     try {
       const account = await api.auth.microsoft();
@@ -1944,7 +1985,7 @@
       status('accounts', 'check', `Вошли как ${account.name}`, 'good');
     } catch (e) {
       $('#msBox').hidden = true;
-      if (!/отмен/.test(e.message)) status('accounts', 'warn', e.message, 'warn');
+      if (!/отмен/i.test(e.message)) status('accounts', 'warn', e.message, 'warn');
     } finally {
       off();
       msBusy = false;
@@ -1967,7 +2008,7 @@
     max = Math.max(2, Math.round(sys.installed));
     // Reserve at least 1 GB for the OS.
     maxPick = Math.max(MIN_GB, max - 1);
-    recLo = Math.min(4, Math.max(1.5, half(max * .35)));
+    recLo = Math.min(maxPick, Math.min(4, Math.max(1.5, half(max * .35))));
     recHi = Math.min(8, max - 4);
     if (recHi < recLo + 1) recHi = Math.min(maxPick, Math.max(recLo + 1, half(max / 2)));
 
@@ -1986,7 +2027,7 @@
 
     const zone = $('#ramZone');
     zone.style.left = frac(recLo) * 100 + '%';
-    zone.style.width = (frac(recHi) - frac(recLo)) * 100 + '%';
+    zone.style.width = Math.max(0, frac(recHi) - frac(recLo)) * 100 + '%';
     const reserved = $('#ramReserved');
     reserved.style.left = frac(maxPick) * 100 + '%';
     reserved.style.right = '0';
@@ -2148,7 +2189,7 @@
     });
     input.addEventListener('keydown', e => { if (e.key === 'Enter') input.blur(); });
   }
-  async function saveInput(id, call, key, done) {
+  function saveInput(id, call, key, done) {
     const input = $(id);
     input.addEventListener('change', async () => {
       const value = input.value.trim();
@@ -2293,14 +2334,18 @@
     end: [184, 137, 230],
   };
 
-  async function applyBackgroundAccent(kind, animate) {
+  let bgAccentSeq = 0;
+
+  async function applyBackgroundAccent(kind, animate, persist = true) {
+    const seq = ++bgAccentSeq;
     let rgb = BG_ACCENTS[kind];
     if (kind === 'custom' && customBg) {
       rgb = await extractImageAccent(customBg.url);
+      if (seq !== bgAccentSeq || !state.settings?.autoAccent || picked !== kind) return;
     }
     if (!rgb) rgb = BG_ACCENTS.sakura;
     pickCustom(rgb, !animate);
-    save({ accent: rgb, theme: null });
+    if (persist) save({ accent: rgb, theme: null });
   }
 
   let accentNow = [244, 168, 190], smokeNow = [22, 12, 16], accentAnim;
@@ -2372,32 +2417,6 @@
     save({ accent: rgb });
   });
 
-  function rgbToHsv(r, g, b) {
-    r /= 255; g /= 255; b /= 255;
-    const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
-    let h = 0;
-    if (d) {
-      if (max === r) h = ((g - b) / d) % 6;
-      else if (max === g) h = (b - r) / d + 2;
-      else h = (r - g) / d + 4;
-      h = (h * 60 + 360) % 360;
-    }
-    return [h, max === 0 ? 0 : d / max, max];
-  }
-  function hsvToRgb(h, s, v) {
-    const c = v * s;
-    const hp = ((h % 360) + 360) % 360 / 60;
-    const x = c * (1 - Math.abs(hp % 2 - 1));
-    const m = v - c;
-    let r = 0, g = 0, bl = 0;
-    if (hp < 1) [r, g, bl] = [c, x, 0];
-    else if (hp < 2) [r, g, bl] = [x, c, 0];
-    else if (hp < 3) [r, g, bl] = [0, c, x];
-    else if (hp < 4) [r, g, bl] = [0, x, c];
-    else if (hp < 5) [r, g, bl] = [x, 0, c];
-    else [r, g, bl] = [c, 0, x];
-    return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((bl + m) * 255)];
-  }
   let pickerH = 340, pickerS = 0.42, pickerV = 0.96, pickerLock = false;
   function paintPicker() {
     const sv = $('#pickerSv');
@@ -2500,7 +2519,7 @@
   const backgrounds = $('#backgrounds');
   let customBg = null, picked = null;
 
-  function pickBackground(kind, fade) {
+  function pickBackground(kind, fade, persist = true) {
     if (kind === 'custom' && !customBg) kind = 'sakura';
     if (kind !== 'custom' && !PANORAMAS[kind]) kind = 'sakura';
     picked = kind;
@@ -2539,7 +2558,7 @@
       if (on) t.insertAdjacentHTML('beforeend', `<span class="badge${fade ? ' pop' : ''}">${icon('check')}</span>`);
     });
     if (state.settings?.autoAccent) {
-      applyBackgroundAccent(kind, fade);
+      applyBackgroundAccent(kind, fade, persist);
     }
   }
 
@@ -2555,9 +2574,6 @@
     pickBackground('custom', true);
     const img = new Image();
     img.onload = () => {
-      if (state.settings?.autoAccent) {
-        applyBackgroundAccent('custom', true);
-      }
       const small = img.naturalWidth < 1600 || img.naturalHeight < 900;
       status(state.page, 'image', small
         ? `Фон заменён, но картинка маленькая (${img.naturalWidth}×${img.naturalHeight}) - лучше от 1920×1080`
@@ -2946,8 +2962,6 @@
 
   function showBuild() {
     const mc = boot.config.minecraft;
-    buildText = `Vanilla++ · ${mc}`;
-    $$('[data-build]').forEach(el => el.textContent = buildText);
     renderSide();
     $$('[data-stack]').forEach(el => el.textContent = `Minecraft ${mc} · Fabric ${boot.config.fabricLoader}`);
     showPack(boot.pack);
@@ -2972,6 +2986,7 @@
   let importRows = new Map();
   let importLoading = false;
   let importCopying = false;
+  let importSeq = 0;
 
   function updateImportButtons() {
     const busy = importLoading || importCopying;
@@ -3048,40 +3063,51 @@
   }
 
   async function selectImportSource(source) {
+    const seq = ++importSeq;
     importSource = source;
     importLoading = true;
     importFiles.textContent = 'Читаем файлы профиля…';
     importSummary.textContent = '';
     drawImportSources();
     try {
-      drawImportFiles(await api.imports.preview(source.id));
+      const items = await api.imports.preview(source.id);
+      if (seq !== importSeq || !importDialog.open) return;
+      drawImportFiles(items);
     } catch (e) {
+      if (seq !== importSeq || !importDialog.open) return;
       importFiles.textContent = e.message;
     } finally {
-      importLoading = false;
-      updateImportButtons();
+      if (seq === importSeq) {
+        importLoading = false;
+        updateImportButtons();
+      }
     }
   }
 
-  async function openImport() {
-    if (importDialog.open || importLoading || importCopying) return;
-    importSources = [];
+  async function openImport(prefetchedSources = null) {
+    if (importDialog.open || importCopying) return;
+    const seq = ++importSeq;
+    importSources = Array.isArray(prefetchedSources) ? prefetchedSources : [];
     importSource = null;
-    importFiles.textContent = 'Ищем профили Minecraft…';
+    importFiles.textContent = Array.isArray(prefetchedSources) ? '' : 'Ищем профили Minecraft…';
     importSummary.textContent = '';
-    importLoading = true;
+    importLoading = !Array.isArray(prefetchedSources);
     drawImportSources();
     importDialog.showModal();
     try {
-      importSources = await api.imports.discover();
-      if (!importDialog.open) return;
+      const sources = Array.isArray(prefetchedSources) ? prefetchedSources : await api.imports.discover();
+      if (seq !== importSeq || !importDialog.open) return;
+      importSources = sources;
       if (importSources.length) await selectImportSource(importSources[0]);
       else importFiles.textContent = 'Профили не найдены. Выберите папку игры вручную.';
     } catch (e) {
+      if (seq !== importSeq || !importDialog.open) return;
       importFiles.textContent = e.message;
     } finally {
-      importLoading = false;
-      updateImportButtons();
+      if (seq === importSeq) {
+        importLoading = false;
+        updateImportButtons();
+      }
     }
   }
 
@@ -3089,6 +3115,7 @@
     const el = $('#welcome');
     const found = $('#welcomeSources');
     const sources = await api.imports.discover().catch(() => []);
+    if (importDialog.open || state.settings.importOfferDismissed) return;
     const launchers = [...new Set(sources.map(source => source.launcher))].filter(id => importBrands[id]?.[1]);
     found.replaceChildren(...launchers.map(id => {
       const [name, image] = importBrands[id];
@@ -3110,13 +3137,18 @@
       save({ importOfferDismissed: true }, true);
     };
     $('#welcomeLater').onclick = close;
-    $('#welcomeImport').onclick = () => { close(); openImport(); };
+    $('#welcomeImport').onclick = () => { close(); openImport(sources); };
     el.oncancel = e => { e.preventDefault(); close(); };
     el.showModal();
   }
 
-  $$('[data-import-open]').forEach(button => button.addEventListener('click', openImport));
+  $$('[data-import-open]').forEach(button => button.addEventListener('click', () => openImport()));
   $('#importClose').addEventListener('click', () => importDialog.close());
+  importDialog.addEventListener('close', () => {
+    importSeq++;
+    importLoading = false;
+    updateImportButtons();
+  });
   importDialog.addEventListener('cancel', e => { if (importCopying) e.preventDefault(); });
   importFiles.addEventListener('change', updateImportButtons);
   importPick.addEventListener('click', async () => {
@@ -3206,7 +3238,7 @@
     else pickTheme(boot.settings.theme || 0, true);
 
     customBg = boot.background;
-    pickBackground(boot.settings.background || 'sakura', false);
+    pickBackground(boot.settings.background || 'sakura', false, false);
 
     renderNews();
     renderServers();
@@ -3275,7 +3307,7 @@
 
     const first = location.hash.slice(1);
     if (first === 'profile') show('accounts');
-    else if (['mods', 'packs', 'shaders', 'accounts', 'settings', 'logs'].includes(first)) show(first);
+    else if (['mods', 'packs', 'shaders', 'screenshots', 'accounts', 'settings', 'logs'].includes(first)) show(first);
     document.fonts?.ready.then(() => { placeWash(); $$('.segmented').forEach(placeSeg); });
     placeWash();
 

@@ -71,12 +71,16 @@ async function remember(root, source, projectId, filename) {
   await writeJson(file, data);
 }
 
-async function installed(root, kind, source, projectId) {
-  const filename = (await known(root))[`${source}:${projectId}`];
+async function installedIn(map, root, kind, source, projectId) {
+  const filename = map[`${source}:${projectId}`];
   if (!filename) return false;
   const dir = contentDir(root, kind);
   if (await exists(path.join(dir, filename))) return true;
   return kind === 'mod' && await exists(path.join(dir, filename + '.disabled'));
+}
+
+async function installed(root, kind, source, projectId) {
+  return installedIn(await known(root), root, kind, source, projectId);
 }
 
 const PAGE = 24;
@@ -146,7 +150,8 @@ async function search({ root, source, kind, query, mc, offset, category }) {
   const page = source === 'modrinth'
     ? await searchModrinth(kind, query, mc, offset, filter)
     : await searchCurse(kind, query, mc, offset, filter);
-  for (const hit of page.hits) hit.installed = await installed(root, kind, source, hit.id);
+  const map = await known(root);
+  for (const hit of page.hits) hit.installed = await installedIn(map, root, kind, source, hit.id);
   return page;
 }
 
@@ -272,7 +277,7 @@ function rightExt(name, kind) {
 }
 
 function pickCurse(files, kind) {
-  const list = (files || []).filter(f => rightExt(f.fileName || '', kind) && curseUrl(f));
+  const list = (files || []).filter(f => f && rightExt(f.fileName || '', kind) && curseUrl(f));
   const file = list.find(f => f.releaseType === 1) || list[0];
   if (!file) return null;
   const sha1 = (file.hashes || []).find(h => h.algo === 1)?.value || '';
@@ -325,8 +330,20 @@ async function resolve(source, kind, projectId, mc, versionId) {
   throw new Error('Неизвестный каталог');
 }
 
+function downloadUrlOk(url) {
+  try {
+    const u = new URL(String(url || ''));
+    const host = u.hostname.toLowerCase();
+    return u.protocol === 'https:'
+      && !u.username && !u.password && !u.port
+      && (host === 'cdn.modrinth.com' || host === 'mod.mcimirror.top' || host.endsWith('.forgecdn.net'));
+  } catch {
+    return false;
+  }
+}
+
 async function download(url, file, { sha1, size } = {}) {
-  if (!/^https:\/\//.test(url)) throw new Error('Ссылка на файл не подходит');
+  if (!downloadUrlOk(url)) throw new Error('Ссылка на файл не подходит');
   await downloadFile(url, file, { sha1, size: size || undefined });
 }
 
@@ -361,10 +378,11 @@ async function install({ root, mc, source, kind, projectId, versionId, seen = ne
   }
   if (kind === 'mod') {
     for (const dep of (file.dependencies || []).slice(0, 8)) {
+      if ((dep.source === 'modrinth' && dep.id === 'P7dR8mSH') || (dep.source === 'curseforge' && dep.id === '306612')) continue;
       names.push(...await install({ root, mc, source: dep.source, kind: 'mod', projectId: dep.id, seen, onlyIfMissing: true }));
     }
   }
   return names;
 }
 
-module.exports = { search, project, resolve, download, remember, installed, install, modFilter };
+module.exports = { search, project, resolve, install, modFilter, downloadUrlOk };

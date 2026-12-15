@@ -6,13 +6,15 @@
 //   VANILLA_SEED_ASSETS / VANILLA_SEED_LIBRARIES  extra folders to take files from instead of downloading
 const path = require('path');
 const game = require('../src/main/game');
+const mrpack = require('../src/main/mrpack');
 const config = require('../launcher.config.json');
 const { formatBytes } = require('../src/main/util');
 
 const argv = process.argv.slice(2);
 const opt = name => {
   const i = argv.indexOf(name);
-  return i >= 0 ? argv[i + 1] : null;
+  const val = i >= 0 ? argv[i + 1] : null;
+  return val && !val.startsWith('--') ? val : null;
 };
 const root = path.resolve(opt('--root') || path.join(__dirname, '..', '.test-game'));
 const settings = {
@@ -24,8 +26,15 @@ const settings = {
 (async () => {
   const started = Date.now();
   let lastLine = '';
+  let activeConfig = config;
+  if (mrpack.projectId(config) && !argv.includes('--no-pack')) {
+    const synced = await mrpack.sync(root, config, {
+      report: p => console.log(`[${p.stage}] ${p.text}`),
+    });
+    activeConfig = synced.config || config;
+  }
   const prepared = await game.prepare({
-    root, config, settings,
+    root, config: activeConfig, settings,
     report: p => {
       let line = `[${p.stage}] ${p.text}`;
       if (p.stage === 'download') line += ` ${formatBytes(p.done)} / ${formatBytes(p.total)} (${p.files}/${p.count})`;
@@ -40,7 +49,8 @@ const settings = {
   console.log('args:', command.args.filter(a => !a.includes(path.delimiter) || a.length < 200).join(' ').slice(0, 3000));
   if (!argv.includes('--launch')) return;
   const { child } = await game.start({ root, prepared, settings, account: game.accountFor('Player'), server: opt('--server') });
-  const seconds = +(opt('--seconds') || 90);
+  const rawSeconds = Number(opt('--seconds'));
+  const seconds = Number.isFinite(rawSeconds) && rawSeconds > 0 ? rawSeconds : 90;
   child.stdout.on('data', d => process.stdout.write(d));
   child.stderr.on('data', d => process.stderr.write(d));
   const timer = setTimeout(() => { console.log(`--- stopping after ${seconds}s`); child.kill(); }, seconds * 1000);

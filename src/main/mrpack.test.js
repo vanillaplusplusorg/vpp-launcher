@@ -26,7 +26,7 @@ test('overrides land in the game folder and client-overrides win', async () => {
     { name: 'client-overrides/options.txt', data: 'from-client' },
   ]));
   const applied = await applyOverrides(pack, root);
-  assert.deepEqual(applied, ['options.txt', 'options.txt']);
+  assert.deepEqual(applied, ['options.txt']);
   assert.equal(fs.readFileSync(path.join(root, 'options.txt'), 'utf8'), 'from-client');
   assert.equal(fs.readFileSync(path.join(root, 'keep.txt'), 'utf8'), 'mine');
   assert.equal(fs.existsSync(path.join(root, 'launcher', 'mrpack-staging')), false);
@@ -479,4 +479,35 @@ test('sync preserves user-downgraded pack mods across syncs and updates until Mi
   listed = await mods.list(root, '26.4');
   assert.equal(listed.find(m => m.id === 'sodium' && m.enabled)?.version, '0.10.0');
   assert.equal(listed.find(m => m.id === 'sodium' && !m.enabled)?.version, '0.9.5-beta.3');
+});
+
+test('safeRel allows filenames with double dots and installIndex falls back across mirror URLs', async t => {
+  assert.equal(safeRel('mods/mod..v2.jar'), 'mods/mod..v2.jar');
+  assert.equal(safeRel('resourcepacks/pack...zip'), 'resourcepacks/pack...zip');
+  assert.throws(() => safeRel('mods/../evil.jar'), /Небезопасный путь/);
+
+  const root = await tempRoot();
+  t.after(() => fsp.rm(root, { recursive: true, force: true }));
+  const jar = Buffer.from('mirror-ok');
+  const sha1 = crypto.createHash('sha1').update(jar).digest('hex');
+  const pack = path.join(root, 'mirrors.mrpack');
+  fs.writeFileSync(pack, zip([{
+    name: 'modrinth.index.json',
+    data: JSON.stringify({
+      game: 'minecraft',
+      files: [{
+        path: 'mods/mirror.jar',
+        hashes: { sha1 },
+        fileSize: jar.length,
+        downloads: ['https://cdn.modrinth.com/broken.jar', 'https://github.com/org/repo/releases/download/v1/ok.jar'],
+      }],
+    }),
+  }]));
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.endsWith('broken.jar')) return new Response(null, { status: 404 });
+    return new Response(jar);
+  });
+  const res = await installIndex(root, pack);
+  assert.equal(res.missing.length, 1);
+  assert.deepEqual(await fsp.readFile(path.join(root, 'mods', 'mirror.jar')), jar);
 });

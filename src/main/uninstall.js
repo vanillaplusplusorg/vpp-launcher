@@ -51,16 +51,17 @@ function scheduleWipe(extraDirs) {
   const lines = [
     '@echo off',
     'chcp 65001 >nul',
-    `taskkill /f /pid ${process.pid} >nul 2>&1`,
-    'taskkill /f /im "Vanilla++.exe" >nul 2>&1',
     'set /a N=0',
     ':wait',
     `tasklist /FI "PID eq ${process.pid}" 2>nul | find "${process.pid}" >nul`,
     'if errorlevel 1 goto wipe',
     'set /a N+=1',
-    'if %N% GEQ 30 goto wipe',
+    'if %N% GEQ 8 goto force',
     'ping -n 2 127.0.0.1 >nul',
     'goto wait',
+    ':force',
+    `taskkill /f /pid ${process.pid} >nul 2>&1`,
+    'taskkill /f /im "Vanilla++.exe" >nul 2>&1',
     ':wipe',
     'ping -n 2 127.0.0.1 >nul',
   ];
@@ -86,17 +87,37 @@ function scheduleWipe(extraDirs) {
   spawnHiddenCmd(script);
 }
 
-async function run({ wipe, gameDir }) {
+async function deleteRegistry() {
+  await new Promise(resolve => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(done, 3000);
+    try {
+      const child = spawn('reg', ['delete', UNINSTALL_REG, '/f'], { windowsHide: true, stdio: 'ignore' });
+      child.once('exit', done);
+      child.once('error', done);
+    } catch {
+      done();
+    }
+  });
+}
+
+async function run({ wipe, gameDir, javaPath }) {
   await removeLinks();
-  if (gameDir) await gpupref.clearOwned(path.join(gameDir, 'runtime'), '').catch(() => {});
-  spawn('reg', ['delete', UNINSTALL_REG, '/f'], { windowsHide: true, stdio: 'ignore' }).unref();
+  if (gameDir) await gpupref.clearOwned(path.join(gameDir, 'runtime'), javaPath || '').catch(() => {});
+  await deleteRegistry();
   const extra = [];
   if (wipe) {
     extra.push(app.getPath('userData'));
     if (gameDir) extra.push(gameDir);
   }
   scheduleWipe(extra);
-  setTimeout(() => app.quit(), 350);
+  setTimeout(() => app.quit(), 250);
   return true;
 }
 
@@ -137,7 +158,7 @@ function open(info) {
     gameDir: info.gameDir || '',
     sakura: info.sakura,
   }));
-  handle('uninstall:run', opts => run({ wipe: !!opts?.wipe, gameDir: info.gameDir }));
+  handle('uninstall:run', opts => run({ wipe: !!opts?.wipe, gameDir: info.gameDir, javaPath: info.javaPath }));
   handle('uninstall:close', () => app.quit());
   handle('uninstall:minimize', () => win?.minimize());
 }

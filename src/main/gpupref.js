@@ -75,4 +75,4 @@ async function clearOwned(rootPrefix, customJava) {
   for (const p of paths) await run(deleteArgs(p));
 }
 
-module.exports = { addArgs, deleteArgs, queryArgs, ourPaths, ownedPaths, preferDiscrete, clearOwned };
+module.exports = { addArgs, deleteArgs, ourPaths, ownedPaths, preferDiscrete, clearOwned };

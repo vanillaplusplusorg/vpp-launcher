@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { accentText, petalShade, rgbToHsl, hslToRgb, buttonText } = require('./colors');
+const { accentText, petalShade, rgbToHsl, hslToRgb, rgbToHsv, hsvToRgb, buttonText } = require('./colors');
 
 test('light gray accents stay gray instead of becoming cherry', () => {
   assert.equal(accentText([178, 178, 178], true), 'rgb(82 82 82)');
@@ -34,5 +34,11 @@ test('primary button text chooses the higher contrast on light and dark accents'
   }
   for (const rgb of [[0, 0, 0], [117, 117, 117], [0, 0, 255]]) {
     assert.equal(buttonText(rgb), '#ffffff');
+  }
+});
+
+test('rgbToHsv and hsvToRgb round-trip colors accurately', () => {
+  for (const rgb of [[244, 168, 190], [0, 0, 0], [255, 255, 255], [149, 170, 255], [128, 128, 128]]) {
+    assert.deepEqual(hsvToRgb(...rgbToHsv(...rgb)), rgb);
   }
 });

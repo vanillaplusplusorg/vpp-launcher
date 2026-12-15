@@ -17,7 +17,8 @@ create table if not exists public.usage_events (
   game text check (game is null or char_length(game) <= 32),
   pack text check (pack is null or char_length(pack) <= 64),
   duration_s int check (duration_s is null or (duration_s >= 0 and duration_s <= 604800)),
-  exit_code int,
+  -- На Windows коды крашей (NTSTATUS) занимают полные 32 бита.
+  exit_code bigint,
   crashed boolean,
   at timestamptz not null default now()
 );

@@ -158,7 +158,7 @@ async function writeUninstaller(target, exe) {
 
 async function writeShortcut(link, target, args = '') {
   try {
-    shell.writeShortcutLink(link, {
+    const ok = shell.writeShortcutLink(link, 'create', {
       target,
       args,
       cwd: path.dirname(target),
@@ -166,6 +166,7 @@ async function writeShortcut(link, target, args = '') {
       icon: target,
       iconIndex: 0,
     });
+    if (!ok) throw new Error('shortcut failed');
   } catch {
     const ps = [
       `$ws = New-Object -ComObject WScript.Shell`,

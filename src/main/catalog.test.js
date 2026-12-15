@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const fsp = require('fs/promises');
 const os = require('os');
 const path = require('path');
-const { modFilter, project, resolve, install } = require('./catalog');
+const { modFilter, project, resolve, install, search, downloadUrlOk } = require('./catalog');
 const mods = require('./mods');
 const zip = require('./fixtures/zip');
 
@@ -109,4 +109,36 @@ test('installing a mod never overwrites an already-installed dependency version'
   assert.deepEqual(second, ['Sodium Extra']);
   list = await mods.list(root, '26.3');
   assert.equal(list.find(m => m.id === 'sodium')?.version, '0.9.5-beta.3');
+});
+
+test('catalog validates download hosts, guards null CurseForge files, and reads installed map in search', async t => {
+  assert.equal(downloadUrlOk('https://cdn.modrinth.com/data/x/y/a.jar'), true);
+  assert.equal(downloadUrlOk('https://mod.mcimirror.top/files/1/2/a.jar'), true);
+  assert.equal(downloadUrlOk('https://mediafilez.forgecdn.net/files/1/2/a.jar'), true);
+  assert.equal(downloadUrlOk('http://cdn.modrinth.com/a.jar'), false);
+  assert.equal(downloadUrlOk('https://user@cdn.modrinth.com/a.jar'), false);
+  assert.equal(downloadUrlOk('https://cdn.modrinth.com:8443/a.jar'), false);
+  assert.equal(downloadUrlOk('https://evil.example/a.jar'), false);
+
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'vpp-catalog-search-'));
+  t.after(() => fsp.rm(root, { recursive: true, force: true }));
+  await fsp.mkdir(path.join(root, 'mods'), { recursive: true });
+  await fsp.mkdir(path.join(root, 'launcher'), { recursive: true });
+  await fsp.writeFile(path.join(root, 'mods', 'sodium.jar'), 'jar');
+  await fsp.writeFile(path.join(root, 'launcher', 'catalog.json'), JSON.stringify({ 'modrinth:AANobbMI': 'sodium.jar' }));
+
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.includes('/mods/12345/files/999')) return Response.json({ data: null });
+    return Response.json({
+      total_hits: 2,
+      hits: [
+        { project_id: 'AANobbMI', title: 'Sodium', author: 'jellysquid3', description: 'Fast', downloads: 100 },
+        { project_id: 'OtherMod', title: 'Other', author: 'dev', description: 'Other', downloads: 10 },
+      ],
+    });
+  });
+
+  await assert.rejects(() => resolve('curseforge', 'mod', '12345', '26.3', '999'), /нет подходящего файла/);
+  const res = await search({ root, source: 'modrinth', kind: 'mod', query: 'sod', mc: '26.3', offset: 0 });
+  assert.deepEqual(res.hits.map(h => [h.id, h.installed]), [['AANobbMI', true], ['OtherMod', false]]);
 });

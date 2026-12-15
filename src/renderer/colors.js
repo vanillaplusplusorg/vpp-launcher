@@ -64,7 +64,35 @@
     return luminance + 0.05 >= Math.sqrt(0.05 * 1.05) ? '#000000' : '#ffffff';
   }
 
-  const colors = { rgbToHsl, hslToRgb, accentText, petalShade, buttonText };
+  function rgbToHsv(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+    let h = 0;
+    if (d) {
+      if (max === r) h = ((g - b) / d) % 6;
+      else if (max === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      h = (h * 60 + 360) % 360;
+    }
+    return [h, max === 0 ? 0 : d / max, max];
+  }
+
+  function hsvToRgb(h, s, v) {
+    const c = v * s;
+    const hp = ((h % 360) + 360) % 360 / 60;
+    const x = c * (1 - Math.abs(hp % 2 - 1));
+    const m = v - c;
+    let r = 0, g = 0, bl = 0;
+    if (hp < 1) [r, g, bl] = [c, x, 0];
+    else if (hp < 2) [r, g, bl] = [x, c, 0];
+    else if (hp < 3) [r, g, bl] = [0, c, x];
+    else if (hp < 4) [r, g, bl] = [0, x, c];
+    else if (hp < 5) [r, g, bl] = [x, 0, c];
+    else [r, g, bl] = [c, 0, x];
+    return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((bl + m) * 255)];
+  }
+
+  const colors = { rgbToHsl, hslToRgb, rgbToHsv, hsvToRgb, accentText, petalShade, buttonText };
   if (typeof module !== 'undefined' && module.exports) module.exports = colors;
   else window.launcherColors = colors;
 })();
