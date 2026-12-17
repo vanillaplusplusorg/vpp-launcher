@@ -7,7 +7,7 @@ const fs = require('fs');
 const fsp = require('fs/promises');
 const os = require('os');
 const path = require('path');
-const { applyOverrides, installDropped, installIndex, safeRel, sync } = require('./mrpack');
+const { applyOverrides, cleanChangelog, installDropped, installIndex, safeRel, status, sync } = require('./mrpack');
 const mods = require('./mods');
 const { openZip, readEntry } = require('./zip');
 const zip = require('./fixtures/zip');
@@ -510,4 +510,66 @@ test('safeRel allows filenames with double dots and installIndex falls back acro
   const res = await installIndex(root, pack);
   assert.equal(res.missing.length, 1);
   assert.deepEqual(await fsp.readFile(path.join(root, 'mods', 'mirror.jar')), jar);
+});
+
+test('status and sync expose cleaned changelog and mark versionChanged on pack upgrades', async t => {
+  assert.equal(
+    cleanChangelog('## Что нового\r\n- **fabric_api** 0.9 -> 0.10 (<26.4 & >=26.3) [site](https://example.com)\r\n* _Исправлены_ баги\r\n\r\n\r\n> Цитата\r\n![img](x)'),
+    'Что нового\n• fabric_api 0.9 -> 0.10 (<26.4 & >=26.3) site\n• Исправлены баги\n\nЦитата',
+  );
+
+  const root = await tempRoot();
+  t.after(() => fsp.rm(root, { recursive: true, force: true }));
+  const config = { minecraft: '26.3', pack: { modrinthProject: 'example' } };
+  const makePack = () => zip([{ name: 'modrinth.index.json', data: JSON.stringify({ game: 'minecraft', files: [], dependencies: { minecraft: '26.3' } }) }]);
+  const pack1 = makePack();
+  const pack2 = makePack();
+  const cache = path.join(root, 'launcher', 'mrpack');
+  await fsp.mkdir(cache, { recursive: true });
+  await fsp.writeFile(path.join(cache, 'ver1.mrpack'), pack1);
+
+  let active = {
+    id: 'ver1',
+    version_number: '1.0',
+    changelog: '### Релиз 1.0\n- Первый запуск',
+    date_published: '2026-12-01T10:00:00Z',
+    body: pack1,
+  };
+  t.mock.method(globalThis, 'fetch', async () => Response.json([{
+    id: active.id,
+    version_number: active.version_number,
+    changelog: active.changelog,
+    date_published: active.date_published,
+    files: [{
+      filename: 'pack.mrpack',
+      url: 'https://cdn.modrinth.com/pack.mrpack',
+      size: active.body.length,
+      hashes: { sha1: crypto.createHash('sha1').update(active.body).digest('hex') },
+    }],
+  }]));
+
+  const st1 = await status(root, config);
+  assert.equal(st1.remote.changelog, 'Релиз 1.0\n• Первый запуск');
+  assert.equal(st1.local, null);
+
+  const s1 = await sync(root, config);
+  assert.equal(s1.versionChanged, false);
+  assert.equal(s1.changelog, 'Релиз 1.0\n• Первый запуск');
+
+  active = {
+    id: 'ver2',
+    version_number: '1.1',
+    changelog: '## Обновление 1.1\n- Новые моды',
+    date_published: '2026-12-10T10:00:00Z',
+    body: pack2,
+  };
+  const st2 = await status(root, config);
+  assert.equal(st2.upToDate, false);
+  assert.equal(st2.local.changelog, 'Релиз 1.0\n• Первый запуск');
+  assert.equal(st2.remote.changelog, 'Обновление 1.1\n• Новые моды');
+
+  await fsp.writeFile(path.join(cache, 'ver2.mrpack'), pack2);
+  const s2 = await sync(root, config);
+  assert.equal(s2.versionChanged, true);
+  assert.equal(s2.changelog, 'Обновление 1.1\n• Новые моды');
 });

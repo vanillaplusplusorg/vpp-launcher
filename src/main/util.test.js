@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const fs = require('fs/promises');
 const path = require('path');
 const os = require('os');
-const { readTail, cachedJson, rulesAllow } = require('./util');
+const { readTail, cachedJson, rulesAllow, insideRoot, stripMarkdown } = require('./util');
 
 test('log tail reads only the bounded final bytes, including empty files', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'vpp-log-'));
@@ -49,4 +49,17 @@ test('rulesAllow checks non-x86 architectures accurately', () => {
   const other = process.arch === 'arm64' ? 'x86_64' : 'arm64';
   assert.equal(rulesAllow([{ action: 'allow', os: { arch: other } }]), false);
   assert.equal(rulesAllow([{ action: 'allow', os: { arch: process.arch } }]), true);
+});
+
+test('insideRoot handles sibling prefixes, ..foo names, root flag, and stripMarkdown preserves identifiers', () => {
+  const base = path.join(os.tmpdir(), 'vpp-root');
+  assert.equal(insideRoot(base, path.join(base, 'logs', 'a.log')), true);
+  assert.equal(insideRoot(base, path.join(base, '..foo')), true);
+  assert.equal(insideRoot(base, base), false);
+  assert.equal(insideRoot(base, base, { allowRoot: true }), true);
+  assert.equal(insideRoot(base, `${base}2`), false);
+  assert.equal(insideRoot(base, path.join(base, '..', 'outside')), false);
+
+  assert.equal(stripMarkdown('Use `fabric_api` >= 0.9 -> 1.0<br><b>ok</b>'), 'Use fabric_api >= 0.9 -> 1.0\n ok');
+  assert.equal(stripMarkdown('[![Discord](https://img.svg)](https://discord.gg/abc) Hello'), 'Hello');
 });

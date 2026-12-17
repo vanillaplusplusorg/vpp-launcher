@@ -104,7 +104,7 @@
         <div class="hero">
           <div class="caps st" style="--i:1">Рад видеть, <span data-nick-upper></span></div>
           <h1 class="st" style="--i:2">Minecraft</h1>
-          <p class="body st" style="--i:3"><span data-stack>Minecraft 26.3</span> · <span data-mods-text>0 модов</span><span id="packLine" hidden></span></p>
+          <p class="body st" style="--i:3"><span data-stack>Minecraft 26.3</span> · <span data-mods-text>0 модов</span><span id="packLine" hidden></span> <button type="button" class="pack-notes-btn" id="packNotesBtn" hidden>Изменения</button></p>
 
           <div class="play-row st" style="--i:4">
             <button class="btn primary play" id="play">
@@ -349,6 +349,7 @@
           <button class="btn wash" data-act="folder-logs"><svg class="ic"><use href="#i-folder"/></svg>Папка</button>
           <button class="btn wash" id="logOpenExt"><svg class="ic"><use href="#i-file"/></svg>В редакторе</button>
           <button class="btn wash" id="logCopy"><svg class="ic"><use href="#i-copy"/></svg>Копировать</button>
+          <button type="button" class="btn wash" id="logShare"><svg class="ic"><use href="#i-send"/></svg>Поделиться</button>
         </div>
         <div class="hint" id="logMeta"><svg class="ic"><use href="#i-log"/></svg><span>Лог игры · latest.log</span></div>
         <div class="log-view" id="logView"></div>
@@ -479,6 +480,13 @@
                   </div>
                 </div>
               </div>
+              <div class="set st" style="--i:5">
+                <div>
+                  <div class="set-name">Очистка диска</div>
+                  <div class="set-sub" id="cleanupSub">Старые версии, кэш сборок, архивы логов и корзина</div>
+                </div>
+                <button type="button" class="btn wash small" id="cleanupRun" disabled><svg class="ic"><use href="#i-trash"/></svg><span id="cleanupLabel">Проверяем…</span></button>
+              </div>
 
               <div class="group-label st" style="--i:6">Лаунчер</div>
               <div class="set st" style="--i:7">
@@ -561,6 +569,14 @@
       <div class="ask-actions">
         <button class="btn wash" id="welcomeLater" autofocus>Позже</button>
         <button class="btn primary" id="welcomeImport">Перенести моды</button>
+      </div>
+    </dialog>
+
+    <dialog class="ask glass pack-notes" id="packNotesDialog" aria-labelledby="packNotesTitle">
+      <div class="card-head"><svg class="ic"><use href="#i-news"/></svg><span id="packNotesTitle">Изменения сборки</span></div>
+      <div class="pack-notes-body" id="packNotesBody"></div>
+      <div class="ask-actions">
+        <button type="button" class="btn primary" id="packNotesClose" autofocus>Понятно</button>
       </div>
     </dialog>
 

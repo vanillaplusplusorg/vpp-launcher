@@ -198,7 +198,10 @@ async function remove(root, file) {
   await fsp.mkdir(trash, { recursive: true });
   for (const name of [base, base + '.disabled']) {
     try {
-      await fsp.rename(path.join(dir, name), path.join(trash, name));
+      const dest = path.join(trash, name);
+      await fsp.rename(path.join(dir, name), dest);
+      const now = new Date();
+      await fsp.utimes(dest, now, now).catch(() => {});
       return name;
     } catch { /* try the other name */ }
   }

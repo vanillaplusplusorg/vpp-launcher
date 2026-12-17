@@ -220,7 +220,37 @@ function formatBytes(bytes) {
   return Math.max(1, Math.round(bytes / 1024)) + ' КБ';
 }
 
+function insideRoot(root, target, { allowRoot = false } = {}) {
+  const base = path.resolve(root);
+  const full = path.resolve(target);
+  const rel = path.relative(base, full);
+  if (rel === '') return allowRoot;
+  return rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel);
+}
+
+function stripMarkdown(value, { max = 1400, bullets = false } = {}) {
+  let out = String(value || '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/!\[[^\]]*]\([^)]*\)/g, '')
+    .replace(/\[([^\]]*)]\([^)]*\)/g, '$1')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n')
+    .replace(/<\/?[a-z][^>]*>/gi, ' ')
+    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, ' ')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^[ \t]*>\s?/gm, '');
+  if (bullets) out = out.replace(/^[ \t]*[-*]\s+/gm, '• ');
+  return out
+    .replace(/[*~`]/g, '')
+    .replace(/(^|[^\w])_{1,2}([^_\n]+?)_{1,2}(?=[^\w]|$)/g, '$1$2')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+    .slice(0, max);
+}
+
 module.exports = {
   USER_AGENT, exists, readJson, readTail, writeJson, sha1File, abortableSleep, fetchWithRetry, fetchJson, fetchText, cachedJson, modrinth,
-  mavenPath, mavenKey, osName, rulesAllow, formatBytes,
+  mavenPath, mavenKey, osName, rulesAllow, formatBytes, insideRoot, stripMarkdown,
 };

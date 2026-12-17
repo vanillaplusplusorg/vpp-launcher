@@ -2,7 +2,7 @@
 
 const fsp = require('fs/promises');
 const path = require('path');
-const { modrinth, readJson, writeJson, exists } = require('./util');
+const { modrinth, readJson, writeJson, exists, stripMarkdown } = require('./util');
 const { downloadFile } = require('./download');
 const mods = require('./mods');
 const packs = require('./packs');
@@ -155,23 +155,6 @@ async function search({ root, source, kind, query, mc, offset, category }) {
   return page;
 }
 
-function plainText(value) {
-  return String(value || '')
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/!\[[^\]]*]\([^)]*\)/g, ' ')
-    .replace(/\[([^\]]+)]\([^)]*\)/g, '$1')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/p>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, ' ')
-    .replace(/^#{1,6}\s+/gm, '')
-    .replace(/[*_~`>]/g, '')
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
-    .slice(0, 1400);
-}
-
 function mapModrinthVersion(version, kind) {
   const file = (version.files || []).find(f => f.primary && rightExt(f.filename, kind))
     || (version.files || []).find(f => rightExt(f.filename, kind));
@@ -216,7 +199,7 @@ async function project({ source, kind, projectId, mc }) {
       id,
       name: info.title || id,
       description: clip(info.description, 400),
-      body: plainText(info.body),
+      body: stripMarkdown(info.body),
       icon: httpsIcon(info.icon_url),
       downloads: info.downloads || 0,
       gallery: (info.gallery || []).slice(0, 8).map(shot => ({
@@ -239,7 +222,7 @@ async function project({ source, kind, projectId, mc }) {
       id,
       name: mod.name || id,
       description: clip(mod.summary, 400),
-      body: plainText(mod.summary),
+      body: stripMarkdown(mod.summary),
       icon: httpsIcon(mod.logo?.url || mod.logo?.thumbnailUrl),
       downloads: mod.downloadCount || 0,
       gallery: (mod.screenshots || []).slice(0, 8).map(shot => ({

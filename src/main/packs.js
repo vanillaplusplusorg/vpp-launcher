@@ -205,6 +205,8 @@ async function remove(root, kind, file) {
   const to = path.join(trash, name);
   await fsp.rm(to, { recursive: true, force: true });
   await fsp.rename(from, to);
+  const now = new Date();
+  await fsp.utimes(to, now, now).catch(() => {});
   return name;
 }
 

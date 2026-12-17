@@ -76,7 +76,12 @@ contextBridge.exposeInMainWorld('vanilla', {
     follow: id => call('logs:follow', id),
     stop: () => call('logs:stop'),
     open: id => call('logs:open', id),
+    share: id => call('logs:share', id),
     onChunk: fn => on('logs:chunk', fn),
+  },
+  cleanup: {
+    scan: () => call('cleanup:scan'),
+    run: () => call('cleanup:run'),
   },
   pick: kind => call('pick', kind),
   setBackground: file => call('background:set', file),

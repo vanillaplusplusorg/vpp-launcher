@@ -5,7 +5,7 @@ const fsp = require('fs/promises');
 const { constants } = require('fs');
 const path = require('path');
 const {
-  exists, readJson, writeJson, sha1File, modrinth,
+  exists, readJson, writeJson, sha1File, modrinth, stripMarkdown,
 } = require('./util');
 const { openZip, readEntry, readModInfo } = require('./zip');
 const { downloadFile } = require('./download');
@@ -290,10 +290,19 @@ async function sweepIncompatible(root, mc, keepPaths) {
   return swept;
 }
 
+function cleanChangelog(value) {
+  return stripMarkdown(value, { max: 1500, bullets: true });
+}
+
 async function status(root, config) {
   const project = projectId(config);
   if (!project) return { enabled: false };
   const local = await loadState(root);
+  const localView = local ? {
+    versionId: local.versionId,
+    versionNumber: local.versionNumber,
+    changelog: local.changelog || '',
+  } : null;
   let remote = null;
   try {
     const version = await latestVersion(project);
@@ -301,15 +310,13 @@ async function status(root, config) {
       versionId: version.id,
       versionNumber: version.version_number || version.name || version.id,
       name: version.name || version.version_number || '',
+      changelog: cleanChangelog(version.changelog),
     };
   } catch (e) {
     return {
       enabled: true,
       project,
-      local: local ? {
-        versionId: local.versionId,
-        versionNumber: local.versionNumber,
-      } : null,
+      local: localView,
       error: e.message,
       upToDate: false,
     };
@@ -318,7 +325,7 @@ async function status(root, config) {
   return {
     enabled: true,
     project,
-    local: local ? { versionId: local.versionId, versionNumber: local.versionNumber } : null,
+    local: localView,
     remote,
     upToDate,
   };
@@ -672,6 +679,8 @@ async function sync(root, config, { signal, report } = {}) {
       offline: true,
       versionId: local.versionId,
       versionNumber: local.versionNumber || local.versionId,
+      changelog: local.changelog || '',
+      versionChanged: false,
       config: effectiveConfig(config, local),
       state: local,
     };
@@ -680,6 +689,7 @@ async function sync(root, config, { signal, report } = {}) {
   const versionId = version.id;
   if (!validVersionId(versionId)) throw new Error('Modrinth вернул некорректный ID сборки');
   const versionNumber = version.version_number || version.name || versionId;
+  const changelog = cleanChangelog(version.changelog);
 
   const cacheDir = path.join(root, 'launcher', 'mrpack');
   await fsp.mkdir(cacheDir, { recursive: true });
@@ -724,6 +734,7 @@ async function sync(root, config, { signal, report } = {}) {
     versionId,
     versionNumber,
     name: version.name || versionNumber,
+    changelog,
     // Record all index paths so future updates can clean up obsolete files.
     files: indexFiles.map(({ path: p, sha1, downloads }) => {
       const entry = { path: p, sha1 };
@@ -751,12 +762,15 @@ async function sync(root, config, { signal, report } = {}) {
   } catch { /* ok */ }
 
   stage('Сборка актуальна', { done: 1, total: 1 });
+  const versionChanged = !!(local?.versionId && local.versionId !== versionId);
 
   return {
     skipped: false,
     updated: !local || local.versionId !== versionId || missing.length > 0,
+    versionChanged,
     versionId,
     versionNumber,
+    changelog,
     downloaded: missing.length,
     config: effectiveConfig(config, state),
     state,
@@ -783,4 +797,5 @@ module.exports = {
   installIndex,
   applyOverrides,
   safeRel,
+  cleanChangelog,
 };

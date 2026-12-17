@@ -23,9 +23,10 @@ const updater = require('./updater');
 const uninstall = require('./uninstall');
 const analytics = require('./analytics');
 const gpupref = require('./gpupref');
-const { exists, readTail, readJson, writeJson } = require('./util');
+const { exists, insideRoot, readTail, readJson, writeJson } = require('./util');
 const { detectInstallContext, resolveGameRoot } = require('./paths');
-const { MAX_LOG_BYTES, flattenLog4j, takeLogLines } = require('./logs');
+const { MAX_LOG_BYTES, flattenLog4j, takeLogLines, shareLog, diagnoseCrash } = require('./logs');
+const cleanup = require('./cleanup');
 const screenshots = require('./screenshots');
 
 const APP_ROOT = path.join(__dirname, '..', '..');
@@ -284,7 +285,11 @@ async function init() {
   const pack = project ? {
     enabled: true,
     project,
-    local: packState ? { versionId: packState.versionId, versionNumber: packState.versionNumber } : null,
+    local: packState ? {
+      versionId: packState.versionId,
+      versionNumber: packState.versionNumber,
+      changelog: packState.changelog || '',
+    } : null,
     upToDate: false,
   } : { enabled: false };
   return {
@@ -305,8 +310,12 @@ async function init() {
 async function launch(server) {
   if (session.phase !== 'idle') return { ok: false };
   if (await attachRunningGame({ notify: true })) return { ok: true };
-  if (importRunning) {
-    send('game:error', { text: 'Дождитесь окончания импорта' });
+  if (cleanupRunning) {
+    send('game:error', { text: 'Дождитесь окончания очистки диска' });
+    return { ok: false };
+  }
+  if (importRunning || activeInstalls > 0) {
+    send('game:error', { text: 'Дождитесь окончания загрузки' });
     return { ok: false };
   }
   const s = settings.get();
@@ -339,11 +348,20 @@ async function launch(server) {
       send('pack:status', {
         enabled: true,
         project: mrpack.projectId(config),
-        local: { versionId: synced.versionId, versionNumber: synced.versionNumber },
-        remote: synced.offline ? null : { versionId: synced.versionId, versionNumber: synced.versionNumber },
+        local: {
+          versionId: synced.versionId,
+          versionNumber: synced.versionNumber,
+          changelog: synced.changelog || '',
+        },
+        remote: synced.offline ? null : {
+          versionId: synced.versionId,
+          versionNumber: synced.versionNumber,
+          changelog: synced.changelog || '',
+        },
         upToDate: !synced.offline,
         offline: synced.offline,
         updated: synced.updated,
+        versionChanged: !!synced.versionChanged,
         swept: synced.swept,
         dependencies: synced.state?.dependencies || {},
         minecraft: launchConfig.minecraft,
@@ -418,6 +436,9 @@ async function launch(server) {
 
 function humanError(e) {
   const text = String(e?.message || e);
+  if (e?.name === 'TimeoutError' || /timed? ?out/i.test(text)) {
+    return 'Сервер не ответил вовремя — проверьте интернет';
+  }
   if (/ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ETIMEDOUT|fetch failed|ECONNRESET|network/i.test(text)) {
     return 'Нет связи с серверами загрузки - проверьте интернет';
   }
@@ -469,11 +490,49 @@ async function onExit(code) {
     const found = await exitCrash(session.startedAt);
     // A slow exit writes only a watchdog report. A real crash file still counts.
     if (!found.clean) {
+      const root = gameRoot();
       extra.crash = found.file;
-      extra.tail = await outputTail(session.outputFile);
-      extra.error = /OutOfMemoryError|Could not reserve enough space/i.test(extra.tail)
-        ? 'Java не хватило памяти - поменяйте её в настройках'
-        : `Игра закрылась с ошибкой (код ${code})`;
+      let crashText = '';
+      if (found.file) {
+        try {
+          const handle = await fsp.open(found.file, 'r');
+          try {
+            const { size } = await handle.stat();
+            const headLen = Math.min(size, 24 * 1024);
+            const headBuf = Buffer.alloc(headLen);
+            const { bytesRead } = await handle.read(headBuf, 0, headLen, 0);
+            crashText = headBuf.toString('utf8', 0, bytesRead);
+            if (size > headLen) {
+              const tailStart = Math.max(headLen, size - 24 * 1024);
+              const tailBuf = Buffer.alloc(size - tailStart);
+              const tailRead = await handle.read(tailBuf, 0, tailBuf.length, tailStart);
+              crashText += '\n' + tailBuf.toString('utf8', 0, tailRead.bytesRead);
+            }
+          } finally {
+            await handle.close();
+          }
+        } catch { /* ignore */ }
+      }
+      const flatOutput = session.outputFile
+        ? await readTail(session.outputFile, 64 * 1024).then(buf => flattenLog4j(buf.toString('utf8'))).catch(() => '')
+        : '';
+      extra.tail = flatOutput.split(/\r?\n/).map(l => l.trimEnd()).filter(Boolean).slice(-14).join('\n');
+      let latestTail = '';
+      const latestFile = path.join(root, 'logs', 'latest.log');
+      const latestStat = await fsp.stat(latestFile).catch(() => null);
+      if (latestStat && latestStat.mtimeMs >= session.startedAt - 2000) {
+        latestTail = await readTail(latestFile, 32 * 1024).then(buf => buf.toString('utf8')).catch(() => '');
+      }
+      const packState = await mrpack.loadState(root).catch(() => null);
+      const activeMc = mrpack.effectiveConfig(config, packState).minecraft;
+      const installedMods = await mods.list(root, activeMc).catch(() => []);
+      const diag = diagnoseCrash({
+        tail: [flatOutput, latestTail].filter(Boolean).join('\n'),
+        crashText,
+        installedMods,
+      });
+      extra.error = diag?.message || `Игра закрылась с ошибкой (код ${code})`;
+      if (diag?.culprit) extra.culprit = diag.culprit;
     }
   }
   session.stopping = false;
@@ -488,22 +547,6 @@ async function onExit(code) {
     if (win.isMinimized()) win.restore();
     win.show();
   }
-}
-
-// Extract messages and errors from log4j XML.
-async function outputTail(file) {
-  let text;
-  try {
-    text = (await readTail(file, MAX_LOG_BYTES)).toString('utf8');
-  } catch {
-    return '';
-  }
-  const lines = [];
-  const re = /<log4j:(?:Message|Throwable)><!\[CDATA\[([\s\S]*?)\]\]>/g;
-  let m;
-  while ((m = re.exec(text))) lines.push(...m[1].split(/\r?\n/));
-  const plain = text.replace(/<log4j:Event[\s\S]*?<\/log4j:Event>/g, '').split(/\r?\n/);
-  return [...lines, ...plain].map(l => l.trimEnd()).filter(Boolean).slice(-14).join('\n');
 }
 
 async function exitCrash(since) {
@@ -553,16 +596,16 @@ async function openPath(which) {
   return shell.openPath(target);
 }
 
-function insideRoot(root, file) {
-  const base = path.resolve(root);
-  const full = path.resolve(file);
-  return full === base || full.startsWith(base + path.sep);
-}
-
 async function openGameFile(file) {
   const target = path.resolve(String(file || ''));
-  if (!insideRoot(gameRoot(), target)) throw new Error('Путь вне папки игры');
-  return shell.openPath(target);
+  const root = gameRoot();
+  if (!insideRoot(root, target)) throw new Error('Путь вне папки игры');
+  const [realRoot, realTarget] = await Promise.all([
+    fsp.realpath(root).catch(() => path.resolve(root)),
+    fsp.realpath(target).catch(() => null),
+  ]);
+  if (!realTarget || !insideRoot(realRoot, realTarget)) throw new Error('Путь вне папки игры');
+  return shell.openPath(realTarget);
 }
 
 function logSources(root) {
@@ -767,11 +810,18 @@ function handle(channel, fn) {
 }
 
 let installChain = Promise.resolve();
+let activeInstalls = 0;
+let cleanupRunning = false;
 let importRunning = false;
 let importSources = new Map();
 
 function enqueueInstall(run) {
-  const job = installChain.then(run, run);
+  if (cleanupRunning) return Promise.reject(new Error('Дождитесь окончания очистки диска'));
+  activeInstalls += 1;
+  const wrapped = async () => {
+    try { return await run(); } finally { activeInstalls -= 1; }
+  };
+  const job = installChain.then(wrapped, wrapped);
   installChain = job.then(() => {}, () => {});
   return job;
 }
@@ -825,12 +875,16 @@ function registerIpc() {
   handle('mods:list', async () => mods.list(gameRoot(), (await liveConfig()).minecraft));
   handle('mods:builtin', builtinMods);
   handle('mods:add', async files => mods.add(gameRoot(), (await liveConfig()).minecraft, files));
-  handle('mods:import', async file => mrpack.installDropped(
-    gameRoot(),
-    file,
-    (await liveConfig()).minecraft,
-    (text, extra) => send('mods:import', { text, ...extra }),
-  ));
+  handle('mods:import', async file => {
+    if (cleanupRunning) throw new Error('Дождитесь окончания очистки диска');
+    if (session.phase !== 'idle') throw new Error('Закройте игру перед импортом сборки');
+    return enqueueInstall(async () => mrpack.installDropped(
+      gameRoot(),
+      file,
+      (await liveConfig()).minecraft,
+      (text, extra) => send('mods:import', { text, ...extra }),
+    ));
+  });
   handle('mods:toggle', (file, on) => mods.setEnabled(gameRoot(), file, on));
   handle('mods:remove', file => mods.remove(gameRoot(), file));
   handle('mods:restore', token => mods.restore(gameRoot(), token));
@@ -907,6 +961,35 @@ function registerIpc() {
     const pick = logSources(gameRoot()).find(s => s.id === id) || logSources(gameRoot())[0];
     if (await exists(pick.file)) return shell.openPath(pick.file);
     return 'Этого лога пока нет';
+  });
+  handle('logs:share', async id => {
+    const data = await readLog(id);
+    if (data.empty || !data.text.trim()) throw new Error('Лог пуст — нечего отправлять');
+    const res = await shareLog(data.text);
+    clipboard.writeText(res.url);
+    return res;
+  });
+  handle('cleanup:scan', async () => {
+    const root = gameRoot();
+    const packState = await mrpack.loadState(root);
+    return cleanup.scan(root, mrpack.effectiveConfig(config, packState), packState);
+  });
+  handle('cleanup:run', async () => {
+    if (cleanupRunning) throw new Error('Очистка диска уже выполняется');
+    if (session.phase === 'idle') await attachRunningGame({ notify: true });
+    if (session.phase !== 'idle' || importRunning || activeInstalls > 0) {
+      throw new Error('Закройте игру и дождитесь окончания загрузок перед очисткой диска');
+    }
+    cleanupRunning = true;
+    try {
+      const root = gameRoot();
+      const packState = await mrpack.loadState(root);
+      return await cleanup.clean(root, mrpack.effectiveConfig(config, packState), packState, {
+        trashItem: f => shell.trashItem(f),
+      });
+    } finally {
+      cleanupRunning = false;
+    }
   });
   handle('open:file', file => openGameFile(file));
   handle('pick', kind => pickFile(kind));

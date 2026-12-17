@@ -475,7 +475,7 @@
     $$('.page.on .segmented').forEach(placeSeg);
     if (page === 'mods' || page === 'packs' || page === 'shaders') showShelf(page);
     if (page === 'home') pingServers();
-    if (page === 'settings') readMemory();
+    if (page === 'settings') { readMemory(); refreshCleanup(); }
     if (page === 'logs') loadLogs();
     if (page === 'screenshots') loadScreenshots();
     if (focus === 'ram') setTimeout(() => {
@@ -1153,6 +1153,32 @@
       status('logs', 'check', q ? 'Отфильтрованные строки скопированы' : 'Лог скопирован в буфер', 'good');
     } else {
       status('logs', 'warn', 'Не удалось скопировать', 'warn');
+    }
+  });
+  const logShareBtn = $('#logShare');
+  const logSourceLabels = { game: 'игры', output: 'консоли Java', launcher: 'лаунчера' };
+  logShareBtn?.addEventListener('click', async () => {
+    if (logShareBtn.disabled) return;
+    const shareId = logState.id;
+    const label = logSourceLabels[shareId] || '';
+    logShareBtn.disabled = true;
+    holdStatus('logs', 'send', 'Загружаем лог на mclo.gs…');
+    try {
+      const { url } = await api.logs.share(shareId);
+      const link = document.createElement('a');
+      link.className = 'undo';
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = 'Открыть';
+      const msg = label ? `Ссылка на лог ${label} скопирована: ${url}` : `Ссылка скопирована: ${url}`;
+      status('logs', 'check', msg, 'good', link);
+      if (state.page !== 'logs') toast('check', label ? `Ссылка на лог ${label} скопирована` : 'Ссылка на лог скопирована', 'good');
+    } catch (e) {
+      status('logs', 'warn', e.message, 'warn');
+      if (state.page !== 'logs') toast('warn', e.message, 'warn');
+    } finally {
+      logShareBtn.disabled = false;
     }
   });
   $('#logView').addEventListener('scroll', () => {
@@ -2155,12 +2181,7 @@
     if (key === 'bundledJava') save({ javaMode: on ? 'bundled' : 'custom' });
     else if (key === 'beta') save({ beta: on }, true).then(() => api.update.check()).then(showLauncherUpdate).catch(() => {});
     else if (key === 'packAutoUpdate') save({ packAutoUpdate: on }, true).then(() => {
-      if (on && boot?.pack?.enabled && !boot.pack.remote) {
-        return api.pack.status().then(pack => {
-          boot.pack = pack;
-          showPack(pack);
-        });
-      }
+      if (on && boot?.pack?.enabled && !boot.pack.remote) return refreshPackStatus();
     }).catch(() => {});
     else if (key === 'discreteGpu') api.gpu.toggle(on).then(v => { if (v.discreteGpu === on) state.settings = v; }).catch(() => {
       setSwitch(key, !on);
@@ -2787,6 +2808,7 @@
 
   function busy() {
     phase = 'busy';
+    if (cleanupRun) cleanupRun.disabled = true;
     play.classList.remove('running');
     play.classList.add('busy');
     playIcon.setAttribute('href', '#i-download');
@@ -2836,6 +2858,7 @@
 
   function running(s) {
     phase = 'running';
+    if (cleanupRun) cleanupRun.disabled = true;
     play.classList.remove('busy');
     play.classList.add('running');
     playFill.style.width = '0';
@@ -2866,8 +2889,12 @@
     playPct.textContent = '';
     showIdleAction();
     if (s.error) {
-      const crash = s.crash ? `<button class="line-btn" data-open-file="${esc(s.crash)}">${icon('file')}Отчёт</button>` : '';
-      setLine(`<span class="chip-ic bad">${icon('warn')}</span><span class="ellipsis" title="${esc(s.tail || s.error)}">${esc(s.error)}</span>${crash}<button class="line-btn" data-open-log>${icon('log')}Лог</button>`, 'error');
+      const culpritName = s.culprit?.name || s.culprit?.id || s.culprit?.file || 'мод';
+      const culprit = s.culprit?.file
+        ? `<button type="button" class="line-btn" data-disable-mod="${esc(s.culprit.file)}" data-disable-name="${esc(culpritName)}">${icon('minus')}Выключить ${esc(culpritName)}</button>`
+        : '';
+      const crash = s.crash ? `<button type="button" class="line-btn" data-open-file="${esc(s.crash)}">${icon('file')}Отчёт</button>` : '';
+      setLine(`<span class="chip-ic bad">${icon('warn')}</span><span class="ellipsis" title="${esc(s.tail || s.error)}">${esc(s.error)}</span>${culprit}${crash}<button type="button" class="line-btn" data-open-log>${icon('log')}Лог</button>`, 'error');
       toast('warn', s.error, 'bad');
     } else if (s.cancelled) {
       setLine('<span>Запуск отменён</span>');
@@ -2879,9 +2906,35 @@
       idleLine();
     }
     refreshMods().catch(() => {});
+    if (state.page === 'settings') refreshCleanup().catch(() => {});
   }
 
-  launchLine.addEventListener('click', e => {
+  launchLine.addEventListener('click', async e => {
+    const disable = e.target.closest('[data-disable-mod]');
+    if (disable) {
+      if (disable.disabled || phase !== 'idle') return;
+      const file = disable.dataset.disableMod;
+      const name = disable.dataset.disableName || file;
+      disable.disabled = true;
+      try {
+        await api.mods.toggle(file, false);
+        await refreshMods();
+        if (phase === 'idle') {
+          setLine(`<span class="chip-ic good">${icon('check')}</span><span class="ellipsis" title="${esc(`Мод «${name}» выключен — можно запускать снова`)}">Мод «${esc(name)}» выключен — можно запускать снова</span>`);
+        }
+        toast('check', `Мод «${name}» выключен`, 'good');
+      } catch (err) {
+        if (/ENOENT/i.test(String(err?.message || ''))) {
+          await refreshMods().catch(() => {});
+          if (phase === 'idle') idleLine();
+          toast('check', `Мод «${name}» уже выключен или удалён`, 'good');
+        } else {
+          disable.disabled = false;
+          toast('warn', err.message, 'warn');
+        }
+      }
+      return;
+    }
     const file = e.target.closest('[data-open-file]');
     if (file) api.open.file(file.dataset.openFile).then(err => { if (err) toast('warn', err, 'warn'); }).catch(err => toast('warn', err.message, 'warn'));
     if (e.target.closest('[data-open-log]')) show('logs');
@@ -2930,8 +2983,109 @@
     $('#updateGo').textContent = 'Обновить';
   }
 
+  // ------------------------------------------------------------------ disk cleanup
+
+  const cleanupRun = $('#cleanupRun');
+  const cleanupLabel = $('#cleanupLabel');
+  const cleanupSub = $('#cleanupSub');
+  let cleanupBusy = false;
+  let cleanupSeq = 0;
+
+  function renderCleanup(scan) {
+    if (!cleanupRun || !cleanupLabel || !cleanupSub) return;
+    const nonEmpty = (scan?.items || []).filter(item => item.bytes > 0);
+    if (!scan || !scan.totalBytes) {
+      cleanupSub.textContent = 'Ненужных временных файлов не найдено';
+      cleanupLabel.textContent = 'Чисто';
+      cleanupRun.disabled = true;
+      return;
+    }
+    cleanupSub.textContent = nonEmpty.map(item => `${item.label}:\u00a0${fmtBytes(item.bytes)}`).join(' · ');
+    cleanupLabel.textContent = `Очистить · ${fmtBytes(scan.totalBytes)}`;
+    cleanupRun.disabled = phase !== 'idle';
+  }
+
+  async function refreshCleanup() {
+    if (!cleanupRun || cleanupBusy) return;
+    const seq = ++cleanupSeq;
+    cleanupRun.disabled = true;
+    cleanupLabel.textContent = 'Проверяем…';
+    try {
+      const scan = await api.cleanup.scan();
+      if (seq !== cleanupSeq || cleanupBusy) return;
+      renderCleanup(scan);
+    } catch {
+      if (seq !== cleanupSeq || cleanupBusy) return;
+      cleanupSub.textContent = 'Не удалось проверить размер кэша';
+      cleanupLabel.textContent = 'Очистить';
+      cleanupRun.disabled = true;
+    }
+  }
+
+  cleanupRun?.addEventListener('click', async () => {
+    if (cleanupBusy || cleanupRun.disabled) return;
+    cleanupBusy = true;
+    cleanupRun.disabled = true;
+    cleanupLabel.textContent = 'Очищаем…';
+    try {
+      const res = await api.cleanup.run();
+      renderCleanup(res.scan);
+      if (res.freedBytes > 0) status('settings', 'check', `Освобождено ${fmtBytes(res.freedBytes)}`, 'good');
+      else if (res.scan?.totalBytes > 0) status('settings', 'warn', 'Файлы заняты другой программой — очистить не удалось', 'warn');
+      else status('settings', 'check', 'Нечего очищать', 'good');
+    } catch (e) {
+      status('settings', 'warn', e.message, 'warn');
+      cleanupBusy = false;
+      refreshCleanup();
+      return;
+    }
+    cleanupBusy = false;
+  });
+
+  let packSeq = 0;
+  function refreshPackStatus() {
+    const seq = ++packSeq;
+    return api.pack.status().then(pack => {
+      if (seq !== packSeq) return;
+      boot.pack = pack;
+      showPack(pack);
+    }).catch(() => {});
+  }
+
+  function packChangelog(pack) {
+    if (!pack?.enabled) return null;
+    if (state.settings.packAutoUpdate === false) {
+      const text = pack.local?.changelog || '';
+      return text ? { version: pack.local?.versionNumber || '', text } : null;
+    }
+    if (!pack.upToDate && pack.remote?.changelog) {
+      return { version: pack.remote.versionNumber || '', text: pack.remote.changelog };
+    }
+    const text = pack.local?.changelog || pack.remote?.changelog || '';
+    if (!text) return null;
+    return { version: pack.local?.versionNumber || pack.remote?.versionNumber || '', text };
+  }
+
+  const packNotesDialog = $('#packNotesDialog');
+  $('#packNotesBtn')?.addEventListener('click', () => {
+    const notes = packChangelog(boot?.pack);
+    if (!notes || !packNotesDialog) return;
+    $('#packNotesTitle').textContent = notes.version ? `Изменения сборки ${notes.version}` : 'Изменения сборки';
+    $('#packNotesBody').textContent = notes.text;
+    packNotesDialog.showModal();
+  });
+  $('#packNotesClose')?.addEventListener('click', () => packNotesDialog?.close());
+  packNotesDialog?.addEventListener('click', e => {
+    const r = packNotesDialog.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) {
+      packNotesDialog.close();
+    }
+  });
+
   function showPack(pack) {
     const line = $('#packLine');
+    const notesBtn = $('#packNotesBtn');
+    if (notesBtn) notesBtn.hidden = !packChangelog(pack);
     if (!line) return;
     if (!pack?.enabled) {
       line.hidden = true;
@@ -2951,7 +3105,9 @@
       return;
     }
     if (pack.error) {
-      line.textContent = ` · сборка: ${pack.error}`;
+      line.textContent = pack.local?.versionNumber
+        ? ` · сборка ${pack.local.versionNumber} (${pack.error})`
+        : ` · сборка: ${pack.error}`;
       return;
     }
     if (pack.upToDate && ver) line.textContent = ` · сборка ${ver}`;
@@ -3285,20 +3441,20 @@
       showLauncherUpdate(info);
     }).catch(() => {});
     api.pack.onStatus(pack => {
+      packSeq += 1;
       boot.pack = pack;
       if (pack.minecraft) boot.config.minecraft = pack.minecraft;
       if (pack.fabricLoader) boot.config.fabricLoader = pack.fabricLoader;
       showBuild();
+      if (pack.updated || pack.swept?.length) refreshMods().catch(() => {});
       if (pack.swept?.length) {
         toast('warn', `Сборка отключила моды: ${pack.swept.slice(0, 3).join(', ')}${pack.swept.length > 3 ? '…' : ''}`, 'warn');
-        if (state.page === 'mods') refreshMods().catch(() => {});
+      } else if (pack.versionChanged && pack.local?.versionNumber) {
+        toast('download', `Сборка обновлена до ${pack.local.versionNumber}`, 'good');
       }
     });
     if (boot.pack?.enabled && boot.settings.packAutoUpdate !== false) {
-      api.pack.status().then(pack => {
-        boot.pack = pack;
-        showPack(pack);
-      }).catch(() => {});
+      refreshPackStatus();
     }
 
     if (boot.state.phase === 'running') running({ ...boot.state, attached: true });
