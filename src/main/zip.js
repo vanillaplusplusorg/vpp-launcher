@@ -61,7 +61,10 @@ async function readEntry(zip, name, maxBytes = 4 * 1048576) {
     if (start < 0 || start > size || start + entry.compressed > size) return null;
     const data = Buffer.alloc(entry.compressed);
     await handle.read(data, 0, entry.compressed, start);
-    if (entry.method === 0) return data;
+    if (entry.method === 0) {
+      if (entry.compressed !== entry.uncompressed) return null;
+      return data;
+    }
     if (entry.method === 8) {
       // The archive's own size is the cap, so a short header cannot expand into a huge file.
       const out = await inflateRaw(data, { maxOutputLength: Math.max(entry.uncompressed, 1) });

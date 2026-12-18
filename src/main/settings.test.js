@@ -146,3 +146,80 @@ test('packAutoUpdate defaults to true and persists false across reloads', async 
   reloaded = new Settings(file);
   assert.equal(reloaded.get().packAutoUpdate, false);
 });
+
+test('festive mode switches stock background to winter once, preserves custom backgrounds, and persists toggle', async t => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'vpp-festive-'));
+  const opened = [];
+  t.after(() => {
+    opened.forEach(s => clearTimeout(s?.timer));
+    return fsp.rm(root, { recursive: true, force: true });
+  });
+
+  // Existing user with stock sakura gets upgraded to winter once
+  const f1 = path.join(root, 'stock.json');
+  await fsp.writeFile(f1, JSON.stringify({ accounts: [], background: 'sakura' }));
+  const s1 = new Settings(f1);
+  opened.push(s1);
+  assert.equal(s1.get().festive, true);
+  assert.equal(s1.get().background, 'winter');
+  assert.equal(s1.get().festiveWinterApplied, true);
+
+  // Switching back to sakura and turning festive off sticks across reloads
+  s1.update({ background: 'sakura', festive: false });
+  assert.equal(s1.flush(), true);
+  const s1Reload = new Settings(f1);
+  opened.push(s1Reload);
+  assert.equal(s1Reload.get().background, 'sakura');
+  assert.equal(s1Reload.get().festive, false);
+
+  // Existing user with custom wallpaper keeps their custom wallpaper untouched
+  const f2 = path.join(root, 'custom.json');
+  await fsp.writeFile(f2, JSON.stringify({ accounts: [], background: 'custom', customBackground: 'bg.jpg' }));
+  const s2 = new Settings(f2);
+  opened.push(s2);
+  assert.equal(s2.get().background, 'custom');
+  assert.equal(s2.get().festive, true);
+});
+
+test('locked keyring recovers cleanly when unlocked and server list accepts IPv6 while rejecting bad ports', async t => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'vpp-settings-lock-'));
+  const opened = [];
+  t.after(() => {
+    for (const s of opened) clearTimeout(s.timer);
+    return fsp.rm(root, { recursive: true, force: true });
+  });
+  const fakeBox = {
+    encryptString: s => Buffer.from(s, 'utf8'),
+    decryptString: b => b.toString('utf8'),
+  };
+  const file = path.join(root, 'settings.json');
+  const initial = writePayload({
+    accounts: [{ id: 'ely:1', type: 'ely', name: 'Alice', accessToken: 'tok-old', clientToken: 'cli-1' }],
+    current: 'ely:1',
+  }, fakeBox);
+  await fsp.writeFile(file, initial);
+
+  // Boot without keyring -> lockedAccountSecrets is retained
+  const s = new Settings(file);
+  opened.push(s);
+  assert.ok(s.lockedAccountSecrets);
+  // Add a second account after keyring unlocks and flush with unlocked box
+  s.update({
+    accounts: [
+      ...s.get().accounts,
+      { id: 'msa:2', type: 'microsoft', name: 'Bob', accessToken: 'tok-bob', refreshToken: 'ref-bob' },
+    ],
+  });
+  assert.equal(s.flush(fakeBox), true);
+  assert.equal(s.lockedAccountSecrets, undefined);
+  const raw = JSON.parse(await fsp.readFile(file, 'utf8'));
+  const unwrapped = JSON.parse(unwrapPayload(JSON.stringify(raw), fakeBox));
+  assert.equal(unwrapped.accounts.find(a => a.id === 'ely:1')?.accessToken, 'tok-old');
+  assert.equal(unwrapped.accounts.find(a => a.id === 'msa:2')?.accessToken, 'tok-bob');
+
+  // IPv6 allowed, port 0 / 99999 / flag-like host rejected
+  s.update({ servers: [{ name: 'Local', address: '[::1]:25565' }] });
+  assert.throws(() => s.update({ servers: [{ name: 'Bad', address: 'example.com:0' }] }), /Некорректный список/);
+  assert.throws(() => s.update({ servers: [{ name: 'Bad', address: 'example.com:99999' }] }), /Некорректный список/);
+  assert.throws(() => s.update({ servers: [{ name: 'Bad', address: '---' }] }), /Некорректный список/);
+});

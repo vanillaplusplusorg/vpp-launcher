@@ -24,10 +24,26 @@ function gameTargetDir(dir, fallback, installTarget = '') {
   if (/[\r\n\0]/.test(raw)) throw new Error('Некорректный путь к папке игры');
   const target = path.resolve(raw || fallback);
   if (path.parse(target).root === target) throw new Error('Укажите папку файлов игры, не корень диска');
-  if (installTarget && sameOrInside(installTarget, target)) {
-    throw new Error('Папка игры не должна находиться внутри папки установки лаунчера');
+  if (installTarget && (sameOrInside(installTarget, target) || sameOrInside(target, installTarget))) {
+    throw new Error('Папка игры не должна находиться внутри папки установки или содержать её');
   }
   return target;
+}
+
+const KNOWN_GAME_ENTRIES = new Set([
+  'mods', 'config', 'defaultconfigs', 'versions', 'libraries', 'assets',
+  'runtime', 'launcher', 'logs', 'crash-reports', 'saves',
+  'resourcepacks', 'shaderpacks', 'screenshots', 'options.txt', 'servers.dat',
+]);
+
+async function checkGameDirSafe(target) {
+  const names = await fs.readdir(target).catch(e => {
+    if (e.code !== 'ENOENT') throw e;
+    return [];
+  });
+  if (names.length && !names.some(n => KNOWN_GAME_ENTRIES.has(n.toLowerCase()))) {
+    throw new Error('Папка игры не пуста и содержит сторонние файлы. Выберите пустую папку или папку Minecraft');
+  }
 }
 
 async function writeInstallConfig(target, gameDir) {
@@ -52,8 +68,11 @@ function readInstallGameDir(target) {
 }
 
 async function extractZip(zip, dest) {
+  const tar = process.platform === 'win32'
+    ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')
+    : 'tar';
   await new Promise((resolve, reject) => {
-    const child = spawn('tar', ['-xf', zip, '-C', dest], { windowsHide: true });
+    const child = spawn(tar, ['-xf', zip, '-C', dest], { windowsHide: true, stdio: 'ignore' });
     child.on('error', reject);
     child.on('exit', code => code === 0 ? resolve() : reject(new Error(`Не удалось распаковать (код ${code})`)));
   });
@@ -119,4 +138,4 @@ async function installTrustedZip(dir, fallback, zip, extract = extractZip) {
   }
 }
 
-module.exports = { targetDir, gameTargetDir, writeInstallConfig, readInstallGameDir, installTrustedZip };
+module.exports = { targetDir, gameTargetDir, checkGameDirSafe, writeInstallConfig, readInstallGameDir, installTrustedZip };

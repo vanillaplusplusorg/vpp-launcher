@@ -76,3 +76,36 @@ test('keepExisting preserves an installed mod version while default add replaces
   assert.equal(replaced.replaced, true);
   assert.deepEqual(await fs.readFile(path.join(root, 'mods', 'sodium-0.9.5.jar')), newer);
 });
+
+test('bracketed/Cyrillic mods delete cleanly, case-only renames keep the mod, and disabled+enabled twins are both replaced', async t => {
+  const { root } = await fixture(t);
+  const modDir = path.join(root, 'mods');
+  await fs.rm(path.join(modDir, 'old.jar'));
+
+  const ruJar = zip([{ name: 'fabric.mod.json', data: JSON.stringify({ id: 'ru_mod', name: 'Мой Мод', version: '1.0' }) }]);
+  const ruSrc = path.join(root, '[1.21] МойМод.jar');
+  await fs.writeFile(ruSrc, ruJar);
+  await mods.add(root, '26.3', [ruSrc]);
+  const token = await mods.remove(root, '[1.21] МойМод.jar');
+  assert.equal(token, '[1.21] МойМод.jar');
+  await mods.restore(root, token);
+  assert.ok((await fs.readdir(modDir)).includes('[1.21] МойМод.jar'));
+
+  const sod1 = zip([{ name: 'fabric.mod.json', data: JSON.stringify({ id: 'sodium', name: 'Sodium', version: '1' }) }]);
+  const sod2 = zip([{ name: 'fabric.mod.json', data: JSON.stringify({ id: 'sodium', name: 'Sodium', version: '2' }) }]);
+  await fs.writeFile(path.join(modDir, 'Sodium.jar'), sod1);
+  const lowerSrc = path.join(root, 'sodium.jar');
+  await fs.writeFile(lowerSrc, sod2);
+  await mods.add(root, '26.3', [lowerSrc]);
+  const afterCase = await fs.readdir(modDir);
+  const sodFile = afterCase.find(f => f.toLowerCase() === 'sodium.jar');
+  assert.ok(sodFile, 'case-only replacement must not delete the new mod');
+  assert.deepEqual(await fs.readFile(path.join(modDir, sodFile)), sod2);
+
+  await fs.writeFile(path.join(modDir, 'a-sodium-old.jar.disabled'), sod1);
+  const sod3Src = path.join(root, 'sodium-3.jar');
+  await fs.writeFile(sod3Src, sod2);
+  await mods.add(root, '26.3', [sod3Src]);
+  const afterTwin = (await fs.readdir(modDir)).filter(f => /sodium/i.test(f));
+  assert.deepEqual(afterTwin, ['sodium-3.jar']);
+});

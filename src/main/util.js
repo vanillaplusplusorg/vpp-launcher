@@ -80,12 +80,15 @@ function abortableSleep(ms, signal) {
 
 async function fetchWithRetry(url, options = {}, tries = 3) {
   let lastError;
+  const { timeoutMs = 30000, ...fetchOpts } = options;
   for (let attempt = 0; attempt < tries; attempt++) {
-    const timeout = AbortSignal.timeout(options.timeoutMs || 30000);
-    const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+    const timeout = timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : null;
+    const signal = options.signal && timeout
+      ? AbortSignal.any([options.signal, timeout])
+      : (options.signal || timeout || undefined);
     try {
       const res = await fetch(url, {
-        ...options,
+        ...fetchOpts,
         signal,
         headers: { 'User-Agent': USER_AGENT, ...(options.headers || {}) },
       });
@@ -130,14 +133,25 @@ async function fetchText(url, options) {
 }
 
 // Fetches JSON and keeps a copy, so the loader still starts when the network is down
-async function cachedJson(url, file, { sha1, signal } = {}) {
+async function cachedJson(url, file, { sha1, signal, preferCache = false, timeoutMs, tries } = {}) {
   const expected = sha1 ? sha1.toLowerCase() : '';
-  if (expected && await exists(file) && await sha1File(file) === expected) {
-    const parsed = await readJson(file);
-    if (parsed !== null) return parsed;
+  const hasCache = await exists(file);
+  if (hasCache) {
+    if (expected && await sha1File(file) === expected) {
+      const parsed = await readJson(file);
+      if (parsed !== null) return parsed;
+    } else if (preferCache && !expected) {
+      const parsed = await readJson(file);
+      if (parsed !== null) return parsed;
+    }
   }
   try {
-    const res = await fetchWithRetry(url, { signal });
+    const fastFallback = hasCache && !expected;
+    const res = await fetchWithRetry(
+      url,
+      { signal, timeoutMs: timeoutMs ?? (fastFallback ? 6000 : 30000) },
+      tries ?? (fastFallback ? 1 : 3),
+    );
     const buf = Buffer.from(await res.arrayBuffer());
     if (expected && crypto.createHash('sha1').update(buf).digest('hex') !== expected) {
       throw new Error(`Файл повреждён при загрузке: ${path.basename(file)}`);

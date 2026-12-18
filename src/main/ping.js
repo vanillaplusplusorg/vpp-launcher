@@ -80,12 +80,29 @@ async function resolve(address, timeout = 5000) {
   return { host, port: 25565 };
 }
 
-function flatten(component) {
-  if (component == null) return '';
+function validAddress(address) {
+  if (typeof address !== 'string') return false;
+  const text = address.trim();
+  if (!text || text.length > 255 || /[\s\0-\x1f]/.test(text) || text.startsWith('-')) return false;
+  try {
+    const { host, port } = parseAddress(text);
+    if (!host || host.startsWith('-') || !/^[A-Za-z0-9.:-]+$/.test(host)) return false;
+    if (port !== null && (!Number.isInteger(port) || port < 1 || port > 65535)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function flatten(component, depth = 0) {
+  if (component == null || depth > 32) return '';
   if (typeof component === 'string') return component;
-  if (Array.isArray(component)) return component.map(flatten).join('');
-  const extra = Array.isArray(component.extra) ? component.extra.map(flatten).join('') : flatten(component.extra);
-  return (component.text || '') + extra;
+  if (Array.isArray(component)) return component.map(c => flatten(c, depth + 1)).join('');
+  if (typeof component !== 'object') return '';
+  const extra = Array.isArray(component.extra)
+    ? component.extra.map(c => flatten(c, depth + 1)).join('')
+    : flatten(component.extra, depth + 1);
+  return (typeof component.text === 'string' ? component.text : '') + extra;
 }
 
 function statusResult(status, latency) {
@@ -153,8 +170,12 @@ async function ping(address, timeout = 5000) {
       }
     });
     socket.on('close', () => {
-      if (status) finish(null, statusResult(status, null));
-      else finish(new Error('соединение закрыто'));
+      try {
+        if (status) finish(null, statusResult(status, null));
+        else finish(new Error('соединение закрыто'));
+      } catch (e) {
+        finish(e instanceof Error ? e : new Error('битый ответ'));
+      }
     });
   });
 }
@@ -166,4 +187,4 @@ function iconOf(status) {
   return icon;
 }
 
-module.exports = { ping, parseAddress, flatten, iconOf, readVarint, statusOf };
+module.exports = { ping, parseAddress, validAddress, flatten, iconOf, readVarint, statusOf };

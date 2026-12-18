@@ -1,7 +1,7 @@
 'use strict';
 
 const path = require('path');
-const { cachedJson, rulesAllow, mavenPath, mavenKey } = require('./util');
+const { cachedJson, rulesAllow, mavenPath, mavenKey, insideRoot } = require('./util');
 
 const MANIFEST_URL = 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json';
 const RESOURCES_URL = 'https://resources.download.minecraft.net';
@@ -18,7 +18,7 @@ async function vanillaVersion(root, id, signal) {
 async function fabricProfile(root, mc, loader, signal) {
   const id = `fabric-loader-${loader}-${mc}`;
   const url = `${FABRIC_META}/versions/loader/${encodeURIComponent(mc)}/${encodeURIComponent(loader)}/profile/json`;
-  return cachedJson(url, path.join(root, 'versions', id, `${id}.json`), { signal });
+  return cachedJson(url, path.join(root, 'versions', id, `${id}.json`), { signal, preferCache: true });
 }
 
 // The game's own files: the client jar, the libraries this machine needs and the log setup
@@ -29,22 +29,29 @@ function vanillaTasks(root, version) {
     url: client.url, sha1: client.sha1, size: client.size, deep: true,
     file: path.join(root, 'versions', version.id, `${version.id}.jar`),
   });
+  const libsRoot = path.join(root, 'libraries');
   for (const lib of version.libraries) {
     if (!rulesAllow(lib.rules)) continue;
     const artifact = lib.downloads?.artifact;
-    if (!artifact) continue;
+    if (!artifact || typeof artifact.path !== 'string') continue;
+    const libFile = path.join(libsRoot, ...artifact.path.split('/'));
+    if (!insideRoot(libsRoot, libFile)) continue;
     tasks.push({
       url: artifact.url, sha1: artifact.sha1, size: artifact.size, deep: true,
-      file: path.join(root, 'libraries', artifact.path), key: mavenKey(lib.name), library: true,
+      file: libFile, key: mavenKey(lib.name), library: true,
       seed: { kind: 'libraries', rel: artifact.path },
     });
   }
   const logging = version.logging?.client?.file;
-  if (logging) {
-    tasks.push({
-      url: logging.url, sha1: logging.sha1, size: logging.size,
-      file: path.join(root, 'assets', 'log_configs', logging.id),
-    });
+  if (logging && typeof logging.id === 'string') {
+    const logDir = path.join(root, 'assets', 'log_configs');
+    const logFile = path.join(logDir, logging.id);
+    if (insideRoot(logDir, logFile)) {
+      tasks.push({
+        url: logging.url, sha1: logging.sha1, size: logging.size,
+        file: logFile,
+      });
+    }
   }
   return tasks;
 }
@@ -68,15 +75,20 @@ async function assetTasks(root, version, signal) {
 }
 
 function fabricTasks(root, profile) {
-  return profile.libraries.map(lib => {
+  const libsRoot = path.join(root, 'libraries');
+  const out = [];
+  for (const lib of profile.libraries) {
     const rel = mavenPath(lib.name);
+    const file = path.join(libsRoot, ...rel.split('/'));
+    if (!insideRoot(libsRoot, file)) continue;
     const base = (lib.url || `${FABRIC_MAVEN}/`).replace(/\/?$/, '/');
-    return {
+    out.push({
       url: base + rel, sha1: lib.sha1, size: lib.size, deep: !!lib.sha1,
-      file: path.join(root, 'libraries', ...rel.split('/')), key: mavenKey(lib.name), library: true,
+      file, key: mavenKey(lib.name), library: true,
       seed: { kind: 'libraries', rel },
-    };
-  });
+    });
+  }
+  return out;
 }
 
 // The vanilla libraries, with whatever Fabric brings of its own in place of the same artifact

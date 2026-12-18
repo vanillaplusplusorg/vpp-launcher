@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseAddress, flatten, iconOf, readVarint, statusOf } = require('./ping');
+const { parseAddress, validAddress, flatten, iconOf, readVarint, statusOf } = require('./ping');
 
 test('a server favicon must be a data image without markup', () => {
   assert.equal(iconOf({ favicon: 'data:image/png;base64,abc' }), 'data:image/png;base64,abc');
@@ -31,4 +31,15 @@ test('parseAddress handles IPv6, port zero and rejects malformed addresses', () 
   assert.throws(() => parseAddress(''));
   assert.throws(() => parseAddress('example.com:abc'));
   assert.equal(flatten({ text: 'hi ', extra: 'world' }), 'hi world');
+
+  let deep = { text: 'leaf' };
+  for (let i = 0; i < 6000; i++) deep = { extra: [deep] };
+  assert.equal(flatten(deep), '');
+  assert.equal(flatten({ text: { toString: null, valueOf: null } }), '');
+
+  assert.equal(validAddress('mc.vanillaplus.plus'), true);
+  assert.equal(validAddress('[::1]:25565'), true);
+  assert.equal(validAddress('example.com:0'), false);
+  assert.equal(validAddress('example.com:99999'), false);
+  assert.equal(validAddress('---'), false);
 });

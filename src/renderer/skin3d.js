@@ -199,13 +199,39 @@
 
   const accountsPage = document.querySelector('.page[data-page="accounts"]');
   let lastFrame = performance.now();
+  let rafId = 0;
+  let active = false;
+
+  function shouldRun() {
+    return active && !document.hidden && Boolean(accountsPage && accountsPage.classList.contains('on'));
+  }
+
   function frame(now) {
+    rafId = 0;
+    if (!shouldRun()) return;
     const dt = Math.min(0.05, (now - lastFrame) / 1000);
     lastFrame = now;
-    if (!document.hidden && accountsPage && accountsPage.classList.contains('on')) draw(dt);
-    requestAnimationFrame(frame);
+    draw(dt);
+    rafId = requestAnimationFrame(frame);
   }
-  requestAnimationFrame(frame);
+
+  function syncLoop() {
+    if (shouldRun()) {
+      if (!rafId) {
+        lastFrame = performance.now();
+        rafId = requestAnimationFrame(frame);
+      }
+    } else if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+  }
+
+  function setActive(on) {
+    active = !!on;
+    syncLoop();
+  }
+  document.addEventListener('visibilitychange', syncLoop);
 
   function loadImage(src) {
     return new Promise((resolve, reject) => {
@@ -246,7 +272,13 @@
   }
 
   let seq = 0;
+  let loadedKey = '';
   async function show(remote, fallback) {
+    const key = `${remote || ''}|${fallback || ''}`;
+    if (key === loadedKey && ready) {
+      syncLoop();
+      return;
+    }
     const token = ++seq;
     let img;
     try {
@@ -265,6 +297,8 @@
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, normalizeSkin(img));
     ready = true;
+    loadedKey = key;
+    syncLoop();
   }
 
   canvas.addEventListener('pointerdown', e => {
@@ -288,5 +322,5 @@
     dist = Math.max(40, Math.min(96, dist + Math.sign(e.deltaY) * 3));
   }, { passive: false });
 
-  window.skinView = { show };
+  window.skinView = { show, setActive };
 })();

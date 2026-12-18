@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { accentText, petalShade, rgbToHsl, hslToRgb, rgbToHsv, hsvToRgb, buttonText } = require('./colors');
+const { accentText, petalShade, rgbToHsl, hslToRgb, rgbToHsv, hsvToRgb, buttonText, computeSmoke, rgbHex, hexRgb } = require('./colors');
 
 test('light gray accents stay gray instead of becoming cherry', () => {
   assert.equal(accentText([178, 178, 178], true), 'rgb(82 82 82)');
@@ -41,4 +41,12 @@ test('rgbToHsv and hsvToRgb round-trip colors accurately', () => {
   for (const rgb of [[244, 168, 190], [0, 0, 0], [255, 255, 255], [149, 170, 255], [128, 128, 128]]) {
     assert.deepEqual(hsvToRgb(...rgbToHsv(...rgb)), rgb);
   }
+});
+
+test('computeSmoke, rgbHex, and hexRgb handle light, dark, Sakura, and neutral colors', () => {
+  assert.deepEqual(computeSmoke([142, 208, 255], true), [248, 248, 250]);
+  assert.deepEqual(computeSmoke([244, 168, 190], false), [22, 12, 16]);
+  assert.deepEqual(computeSmoke([128, 128, 128], false), [17, 17, 19]);
+  assert.equal(rgbHex([244, 168, 190]), '#f4a8be');
+  assert.deepEqual(hexRgb('#f4a8be'), [244, 168, 190]);
 });

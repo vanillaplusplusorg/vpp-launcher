@@ -6,7 +6,7 @@ const fsp = require('fs/promises');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 const { pathToFileURL } = require('url');
-const { targetDir, gameTargetDir, writeInstallConfig, readInstallGameDir, installTrustedZip } = require('./install');
+const { targetDir, gameTargetDir, checkGameDirSafe, writeInstallConfig, readInstallGameDir, installTrustedZip } = require('./install');
 
 const VERSION = require('../../package.json').version;
 let GAME_DIR_NAME = '.vanilla-plus-plus';
@@ -80,6 +80,7 @@ function createWindow() {
     }
     win.show();
   });
+  win.on('close', e => { if (installing) e.preventDefault(); });
   win.on('closed', () => { win = null; });
   if (process.env.VANILLA_SETUP_SHOT) {
     win.webContents.once('did-finish-load', async () => {
@@ -197,6 +198,7 @@ async function install({ dir, gameDir, desktop, startMenu }) {
 
     const expectedTarget = targetDir(dir, defaultDir());
     const gameTarget = gameTargetDir(gameDir, defaultGameDir(), expectedTarget);
+    await checkGameDirSafe(gameTarget);
     await fsp.mkdir(gameTarget, { recursive: true });
     if (!(await fsp.stat(gameTarget)).isDirectory()) {
       throw new Error('Указанный путь к папке игры не является папкой');

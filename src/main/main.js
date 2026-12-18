@@ -17,7 +17,7 @@ const mrpack = require('./mrpack');
 const launcherImport = require('./launcher-import');
 const game = require('./game');
 const client = require('./client');
-const { ping } = require('./ping');
+const { ping, validAddress } = require('./ping');
 const auth = require('./auth');
 const updater = require('./updater');
 const uninstall = require('./uninstall');
@@ -54,7 +54,8 @@ let win = null;
 let settings = null;
 let msAbort = null;
 // Game state: idle, busy (preparing), running.
-const session = { phase: 'idle', abort: null, child: null, pid: 0, watch: null, startedAt: 0, server: null, outputFile: null, stopping: false };
+const session = { phase: 'idle', abort: null, child: null, pid: 0, watch: null, hideTimer: null, startedAt: 0, server: null, outputFile: null, stopping: false };
+let launching = false;
 
 function sessionFile(root = gameRoot()) {
   return path.join(root, 'launcher', 'session.json');
@@ -195,7 +196,7 @@ function createWindow() {
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', e => e.preventDefault());
-  win.on('closed', () => { win = null; });
+  win.on('closed', () => { stopLogFollow(); win = null; });
   if (process.env.VANILLA_SHOT || process.env.VANILLA_DEBUG) {
     const debugLog = path.join(app.getPath('userData'), 'debug.log');
     const write = line => fs.appendFileSync(debugLog, `${line}\n`);
@@ -254,26 +255,27 @@ function rememberAccount(account) {
 
 async function init() {
   const s = settings.get();
-  const accounts = [];
   let skinsChanged = false;
-  for (const account of s.accounts || []) {
+  const accounts = await Promise.all((s.accounts || []).map(async account => {
     if (account.type === 'microsoft' || account.type === 'ely') {
       const needsSkin = !account.skinUrl || /^http:\/\//i.test(account.skinUrl);
       if (needsSkin) {
+        let timer;
         const next = await Promise.race([
           auth.withSkin(account),
-          new Promise(resolve => setTimeout(() => resolve({
-            ...account,
-            skinUrl: account.skinUrl ? String(account.skinUrl).replace(/^http:\/\//i, 'https://') : account.skinUrl,
-          }), 4000)),
-        ]);
+          new Promise(resolve => {
+            timer = setTimeout(() => resolve({
+              ...account,
+              skinUrl: account.skinUrl ? String(account.skinUrl).replace(/^http:\/\//i, 'https://') : account.skinUrl,
+            }), 4000);
+          }),
+        ]).finally(() => clearTimeout(timer));
         if (next.skinUrl !== account.skinUrl) skinsChanged = true;
-        accounts.push(next);
-        continue;
+        return next;
       }
     }
-    accounts.push(account);
-  }
+    return account;
+  }));
   if (skinsChanged) settings.update({ accounts });
   const view = settings.view();
   const root = gameRoot();
@@ -308,129 +310,160 @@ async function init() {
 }
 
 async function launch(server) {
-  if (session.phase !== 'idle') return { ok: false };
-  if (await attachRunningGame({ notify: true })) return { ok: true };
-  if (cleanupRunning) {
-    send('game:error', { text: 'Дождитесь окончания очистки диска' });
+  if (launching || session.phase !== 'idle') return { ok: false };
+  if (server != null && server !== '' && !validAddress(String(server))) {
+    send('game:error', { text: 'Некорректный адрес сервера' });
     return { ok: false };
   }
-  if (importRunning || activeInstalls > 0) {
-    send('game:error', { text: 'Дождитесь окончания загрузки' });
-    return { ok: false };
-  }
-  const s = settings.get();
-  let account = currentAccount(s);
-  if (!account) {
-    send('game:error', { text: 'Добавьте аккаунт: офлайн, Ely.by или Microsoft' });
-    return { ok: false };
-  }
-  const root = gameRoot();
-  const abort = new AbortController();
-  session.abort = abort;
-  session.server = server || null;
-  setPhase('busy');
+  launching = true;
   try {
-    game.checkedJvmArgs(s.jvmArgs);
-    if (account.type === 'ely' || account.type === 'microsoft') {
-      send('game:progress', { stage: 'meta', text: 'Проверяем сессию аккаунта' });
-      account = rememberAccount(await auth.freshen(account));
+    if (await attachRunningGame({ notify: true })) return { ok: true };
+    if (cleanupRunning) {
+      send('game:error', { text: 'Дождитесь окончания очистки диска' });
+      return { ok: false };
     }
+    if (importRunning || activeInstalls > 0) {
+      send('game:error', { text: 'Дождитесь окончания загрузки' });
+      return { ok: false };
+    }
+    const s = settings.get();
+    let account = currentAccount(s);
+    if (!account) {
+      send('game:error', { text: 'Добавьте аккаунт: офлайн, Ely.by или Microsoft' });
+      return { ok: false };
+    }
+    const root = gameRoot();
+    const abort = new AbortController();
+    session.abort = abort;
+    session.server = server || null;
+    setPhase('busy');
+    try {
+      game.checkedJvmArgs(s.jvmArgs);
+      if (account.type === 'ely' || account.type === 'microsoft') {
+        send('game:progress', { stage: 'meta', text: 'Проверяем сессию аккаунта' });
+        account = rememberAccount(await auth.freshen(account, { signal: abort.signal }));
+      }
 
-    let launchConfig = config;
-    let packVersion = '';
-    if (mrpack.projectId(config) && s.packAutoUpdate !== false) {
-      const synced = await mrpack.sync(root, config, {
-        signal: abort.signal,
+      let launchConfig = config;
+      let packVersion = '';
+      if (mrpack.projectId(config) && s.packAutoUpdate !== false) {
+        const synced = await mrpack.sync(root, config, {
+          signal: abort.signal,
+          report: p => send('game:progress', p),
+        });
+        launchConfig = synced.config || config;
+        packVersion = synced.versionNumber || '';
+        send('pack:status', {
+          enabled: true,
+          project: mrpack.projectId(config),
+          local: {
+            versionId: synced.versionId,
+            versionNumber: synced.versionNumber,
+            changelog: synced.changelog || '',
+          },
+          remote: synced.offline ? null : {
+            versionId: synced.versionId,
+            versionNumber: synced.versionNumber,
+            changelog: synced.changelog || '',
+          },
+          upToDate: !synced.offline,
+          offline: synced.offline,
+          updated: synced.updated,
+          versionChanged: !!synced.versionChanged,
+          swept: synced.swept,
+          dependencies: synced.state?.dependencies || {},
+          minecraft: launchConfig.minecraft,
+          fabricLoader: launchConfig.fabricLoader,
+        });
+      } else {
+        const packState = await mrpack.loadState(root);
+        launchConfig = mrpack.effectiveConfig(config, packState);
+        packVersion = packState?.versionNumber || '';
+      }
+
+      const prepared = await game.prepare({
+        root, config: launchConfig, settings: s, account, signal: abort.signal,
         report: p => send('game:progress', p),
       });
-      launchConfig = synced.config || config;
-      packVersion = synced.versionNumber || '';
-      send('pack:status', {
-        enabled: true,
-        project: mrpack.projectId(config),
-        local: {
-          versionId: synced.versionId,
-          versionNumber: synced.versionNumber,
-          changelog: synced.changelog || '',
-        },
-        remote: synced.offline ? null : {
-          versionId: synced.versionId,
-          versionNumber: synced.versionNumber,
-          changelog: synced.changelog || '',
-        },
-        upToDate: !synced.offline,
-        offline: synced.offline,
-        updated: synced.updated,
-        versionChanged: !!synced.versionChanged,
-        swept: synced.swept,
-        dependencies: synced.state?.dependencies || {},
-        minecraft: launchConfig.minecraft,
-        fabricLoader: launchConfig.fabricLoader,
+      if (s.discreteGpu !== false) await gpupref.preferDiscrete(prepared.javaPath);
+      const gpu = process.platform === 'linux' && s.discreteGpu !== false
+        ? await analytics.gpuOf(settings, analytics.defaultGpuDetector())
+        : '';
+      abort.signal.throwIfAborted();
+      send('game:progress', {
+        stage: 'launch',
+        text: server ? `Подключение к ${server}` : `Запуск Minecraft ${launchConfig.minecraft}`,
       });
-    } else {
-      const packState = await mrpack.loadState(root);
-      launchConfig = mrpack.effectiveConfig(config, packState);
-      packVersion = packState?.versionNumber || '';
-    }
+      const outputFile = path.join(root, 'launcher', 'game-output.log');
+      await fsp.mkdir(path.dirname(outputFile), { recursive: true });
+      const out = fs.openSync(outputFile, 'w');
+      const close = s.afterLaunch === 'close';
+      let started;
+      try {
+        started = await game.start({
+          root, prepared, settings: s, account: game.accountFor(account), server, detached: true, stdio: out, gpu,
+        });
+      } finally {
+        fs.closeSync(out);
+      }
+      let exitReady = false;
+      let earlyExit = null;
+      let exitFired = false;
+      const handleExit = code => {
+        if (exitFired) return;
+        if (!exitReady) {
+          earlyExit = { code };
+          return;
+        }
+        exitFired = true;
+        onExit(code).catch(() => {});
+      };
+      started.child.once('exit', handleExit);
 
-    const prepared = await game.prepare({
-      root, config: launchConfig, settings: s, account, signal: abort.signal,
-      report: p => send('game:progress', p),
-    });
-    if (s.discreteGpu !== false) await gpupref.preferDiscrete(prepared.javaPath);
-    const gpu = process.platform === 'linux' && s.discreteGpu !== false
-      ? await analytics.gpuOf(settings, analytics.defaultGpuDetector())
-      : '';
-    abort.signal.throwIfAborted();
-    send('game:progress', {
-      stage: 'launch',
-      text: server ? `Подключение к ${server}` : `Запуск Minecraft ${launchConfig.minecraft}`,
-    });
-    const outputFile = path.join(root, 'launcher', 'game-output.log');
-    await fsp.mkdir(path.dirname(outputFile), { recursive: true });
-    const out = fs.openSync(outputFile, 'w');
-    const close = s.afterLaunch === 'close';
-    let started;
-    try {
-      started = await game.start({
-        root, prepared, settings: s, account: game.accountFor(account), server, detached: true, stdio: out, gpu,
-      });
+      session.child = started.child;
+      session.pid = started.child.pid || 0;
+      session.stopping = false;
+      session.outputFile = outputFile;
+      session.startedAt = Date.now();
+      await saveSession(root);
+      settings.update({ lastLaunch: { at: session.startedAt, server: server || null } });
+      log('started', started.command.java, 'pid', started.child.pid);
+      analytics.gameStarted({
+        config, settings, minecraft: launchConfig.minecraft,
+        pack: packVersion, ramGb: s.ram || 4,
+      }).catch(() => {});
+      setPhase('running', { downloaded: prepared.downloaded });
+      exitReady = true;
+      if (earlyExit !== null) {
+        handleExit(earlyExit.code);
+        return { ok: true };
+      }
+      if (started.child.exitCode !== null || started.child.signalCode !== null) {
+        handleExit(started.child.exitCode);
+        return { ok: true };
+      }
+      clearTimeout(session.hideTimer);
+      if (close) {
+        // Give the launch event time to send. A closed launcher can't report the game exit.
+        session.hideTimer = setTimeout(() => app.quit(), 1500);
+      } else if (s.afterLaunch === 'hide' && win) {
+        session.hideTimer = setTimeout(() => { session.hideTimer = null; if (win && session.phase === 'running') win.minimize(); }, 1200);
+      }
+      return { ok: true };
+    } catch (e) {
+      session.abort = null;
+      if (abort.signal.aborted) {
+        setPhase('idle', { cancelled: true });
+        return { ok: false, cancelled: true };
+      }
+      log('launch failed', e);
+      setPhase('idle', { error: humanError(e) });
+      return { ok: false };
     } finally {
-      fs.closeSync(out);
+      session.abort = null;
     }
-    session.child = started.child;
-    session.pid = started.child.pid || 0;
-    session.stopping = false;
-    session.outputFile = outputFile;
-    session.startedAt = Date.now();
-    await saveSession(root);
-    settings.update({ lastLaunch: { at: session.startedAt, server: server || null } });
-    log('started', started.command.java, 'pid', started.child.pid);
-    analytics.gameStarted({
-      config, settings, minecraft: launchConfig.minecraft,
-      pack: packVersion, ramGb: s.ram || 4,
-    }).catch(() => {});
-    setPhase('running', { downloaded: prepared.downloaded });
-    started.child.on('exit', code => onExit(code).catch(() => {}));
-    if (close) {
-      started.child.unref();
-      // Give the launch event time to send. A closed launcher can't report the game exit.
-      setTimeout(() => app.quit(), 1500);
-    } else if (s.afterLaunch === 'hide' && win) {
-      setTimeout(() => win && win.minimize(), 1200);
-    }
-    return { ok: true };
-  } catch (e) {
-    session.abort = null;
-    if (abort.signal.aborted) {
-      setPhase('idle', { cancelled: true });
-      return { ok: false, cancelled: true };
-    }
-    log('launch failed', e);
-    setPhase('idle', { error: humanError(e) });
-    return { ok: false };
   } finally {
-    session.abort = null;
+    launching = false;
   }
 }
 
@@ -463,6 +496,8 @@ async function shutdownWatchdog(file) {
 async function onExit(code) {
   const prevPid = session.pid;
   stopSessionWatch();
+  clearTimeout(session.hideTimer);
+  session.hideTimer = null;
   session.child = null;
   session.pid = 0;
   if (!session.stopping) {
@@ -618,9 +653,6 @@ function logSources(root) {
 
 function decodeLogText(buf) {
   let text = buf.toString('utf8');
-  if (text.includes('\uFFFD') && buf.includes(0)) {
-    try { text = new TextDecoder('utf-8', { fatal: false }).decode(buf); } catch { /* keep */ }
-  }
   if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
   return text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 }
@@ -651,8 +683,8 @@ async function readLog(id = 'game') {
       const start = Math.max(0, size - maxBytes);
       truncated = start > 0;
       const buf = Buffer.alloc(size - start);
-      await handle.read(buf, 0, buf.length, start);
-      text = decodeLogText(buf);
+      const { bytesRead } = await handle.read(buf, 0, buf.length, start);
+      text = decodeLogText(buf.subarray(0, bytesRead));
       if (truncated) {
         const cut = text.indexOf('\n');
         if (cut >= 0) text = text.slice(cut + 1);
@@ -678,7 +710,7 @@ async function readLog(id = 'game') {
   };
 }
 
-const logFollow = { id: '', file: '', offset: 0, pending: '', timer: null, poll: null, watcher: null, gen: 0 };
+const logFollow = { id: '', file: '', offset: 0, pending: '', timer: null, poll: null, watcher: null, gen: 0, pumping: false, dirty: false };
 
 function stopLogFollow() {
   logFollow.gen += 1;
@@ -691,6 +723,8 @@ function stopLogFollow() {
   logFollow.pending = '';
   logFollow.id = '';
   logFollow.file = '';
+  logFollow.pumping = false;
+  logFollow.dirty = false;
 }
 
 function scheduleLogPump() {
@@ -707,50 +741,81 @@ function startLogPoll() {
 
 function watchLogFile() {
   try { logFollow.watcher?.close(); } catch { /* already closed */ }
+  logFollow.watcher = null;
   const file = logFollow.file;
   const base = path.basename(file);
   const dir = path.dirname(file);
-  const onDir = (_event, name) => {
-    if (name && name !== base) return;
-    watchLogFile();
-    pumpLog().catch(() => {});
+  const watchDir = () => {
+    try {
+      const w = fs.watch(dir, (_event, name) => {
+        if (name && name !== base) return;
+        watchLogFile();
+        pumpLog().catch(() => {});
+      });
+      w.on('error', () => {
+        try { w.close(); } catch { /* ignore */ }
+        if (logFollow.watcher === w) logFollow.watcher = null;
+      });
+      logFollow.watcher = w;
+    } catch { /* logs folder is not there yet */ }
   };
   try {
-    logFollow.watcher = fs.watch(file, () => { pumpLog().catch(() => {}); });
-    logFollow.watcher.on('error', () => { logFollow.watcher = null; try { logFollow.watcher = fs.watch(dir, onDir); } catch { /* dir missing */ } });
+    const w = fs.watch(file, () => { pumpLog().catch(() => {}); });
+    w.on('error', () => {
+      try { w.close(); } catch { /* ignore */ }
+      if (logFollow.watcher === w) {
+        logFollow.watcher = null;
+        watchDir();
+      }
+    });
+    logFollow.watcher = w;
   } catch {
-    try { logFollow.watcher = fs.watch(dir, onDir); } catch { /* logs folder is not there yet */ }
+    watchDir();
   }
 }
 
 async function pumpLog() {
-  const gen = logFollow.gen;
-  const { file, id } = logFollow;
-  if (!file || !id) return;
-  let stat;
-  try { stat = await fsp.stat(file); } catch { return; }
-  if (gen !== logFollow.gen) return;
-  if (stat.size < logFollow.offset) {
-    logFollow.offset = 0;
-    logFollow.pending = '';
-    const data = await readLog(id);
-    if (gen !== logFollow.gen) return;
-    logFollow.offset = data.size || 0;
-    watchLogFile();
-    send('logs:chunk', { id, reset: true, text: data.text || '' });
+  if (logFollow.pumping) {
+    logFollow.dirty = true;
     return;
   }
-  if (stat.size === logFollow.offset) return;
-  const start = logFollow.offset;
-  const len = Math.min(stat.size - start, 128 * 1024);
-  const buf = Buffer.alloc(len);
-  const handle = await fsp.open(file, 'r');
-  try { await handle.read(buf, 0, len, start); } finally { await handle.close(); }
-  if (gen !== logFollow.gen) return;
-  logFollow.offset = start + len;
-  const text = takeLogLines(logFollow, id, decodeLogText(buf));
-  if (text) send('logs:chunk', { id, text });
-  if (logFollow.offset < stat.size) scheduleLogPump();
+  logFollow.pumping = true;
+  try {
+    do {
+      logFollow.dirty = false;
+      const gen = logFollow.gen;
+      const { file, id } = logFollow;
+      if (!file || !id) return;
+      let stat;
+      try { stat = await fsp.stat(file); } catch { return; }
+      if (gen !== logFollow.gen) return;
+      if (stat.size < logFollow.offset) {
+        logFollow.offset = 0;
+        logFollow.pending = '';
+        const data = await readLog(id);
+        if (gen !== logFollow.gen) return;
+        logFollow.offset = data.size || 0;
+        watchLogFile();
+        send('logs:chunk', { id, reset: true, text: data.text || '' });
+        continue;
+      }
+      if (stat.size === logFollow.offset) continue;
+      const start = logFollow.offset;
+      const len = Math.min(stat.size - start, 128 * 1024);
+      const buf = Buffer.alloc(len);
+      const handle = await fsp.open(file, 'r');
+      let bytesRead = 0;
+      try { ({ bytesRead } = await handle.read(buf, 0, len, start)); } finally { await handle.close(); }
+      if (gen !== logFollow.gen) return;
+      if (bytesRead <= 0) continue;
+      logFollow.offset = start + bytesRead;
+      const text = takeLogLines(logFollow, id, decodeLogText(buf.subarray(0, bytesRead)));
+      if (text) send('logs:chunk', { id, text });
+      if (logFollow.offset < stat.size) scheduleLogPump();
+    } while (logFollow.dirty);
+  } finally {
+    logFollow.pumping = false;
+  }
 }
 
 async function followLog(id) {
@@ -769,7 +834,7 @@ async function followLog(id) {
 
 async function pickFile(kind) {
   const filters = {
-    java: [{ name: 'Java', extensions: ['exe'] }],
+    java: process.platform === 'win32' ? [{ name: 'Java', extensions: ['exe'] }] : undefined,
     jar: [{ name: 'Моды и сборки', extensions: ['jar', 'mrpack', 'zip'] }],
     zip: [{ name: 'Архивы', extensions: ['zip'] }],
     image: [{ name: 'Картинки', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
@@ -976,12 +1041,12 @@ function registerIpc() {
   });
   handle('cleanup:run', async () => {
     if (cleanupRunning) throw new Error('Очистка диска уже выполняется');
-    if (session.phase === 'idle') await attachRunningGame({ notify: true });
-    if (session.phase !== 'idle' || importRunning || activeInstalls > 0) {
-      throw new Error('Закройте игру и дождитесь окончания загрузок перед очисткой диска');
-    }
     cleanupRunning = true;
     try {
+      if (session.phase === 'idle') await attachRunningGame({ notify: true });
+      if (launching || session.phase !== 'idle' || importRunning || activeInstalls > 0) {
+        throw new Error('Закройте игру и дождитесь окончания загрузок перед очисткой диска');
+      }
       const root = gameRoot();
       const packState = await mrpack.loadState(root);
       return await cleanup.clean(root, mrpack.effectiveConfig(config, packState), packState, {
@@ -1006,9 +1071,12 @@ function registerIpc() {
     const account = await auth.loginMicrosoft({
       signal: localAbort.signal,
       onCode: info => {
+        if (localAbort.signal.aborted) return;
         if (info.userCode) clipboard.writeText(String(info.userCode).trim());
         send('auth:device', info);
-        if (info.verificationUri) shell.openExternal(info.verificationUri).catch(() => {});
+        if (info.verificationUri && /^https:\/\//i.test(String(info.verificationUri))) {
+          shell.openExternal(info.verificationUri).catch(() => {});
+        }
       },
     });
     if (localAbort.signal.aborted) throw new Error('Вход отменён');
@@ -1016,16 +1084,27 @@ function registerIpc() {
   });
   handle('auth:microsoft-cancel', () => msAbort?.abort());
   handle('skin:image', async url => {
-    let parsed;
-    try { parsed = new URL(String(url || '')); } catch { throw new Error('Некорректная ссылка на скин'); }
-    const host = parsed.hostname;
-    const allowed = host === 'textures.minecraft.net' || host === 'skinsystem.ely.by' || host.endsWith('.ely.by');
-    if (parsed.protocol !== 'https:' || !allowed) throw new Error('Этот адрес скина нельзя загрузить');
-    const res = await fetch(parsed.href);
+    const clean = auth.httpsUrl(url);
+    if (!clean) throw new Error('Этот адрес скина нельзя загрузить');
+    const res = await fetch(clean, { redirect: 'manual', signal: AbortSignal.timeout(10000) });
     if (!res.ok) throw new Error('Скин не скачался');
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.length > 1024 * 1024) throw new Error('Скин слишком большой');
-    return `data:image/png;base64,${buf.toString('base64')}`;
+    const maxBytes = 1024 * 1024;
+    const cl = Number(res.headers.get('content-length') || 0);
+    if (cl > maxBytes) {
+      res.body?.cancel().catch(() => {});
+      throw new Error('Скин слишком большой');
+    }
+    const chunks = [];
+    let total = 0;
+    for await (const chunk of res.body) {
+      total += chunk.length;
+      if (total > maxBytes) {
+        res.body?.cancel().catch(() => {});
+        throw new Error('Скин слишком большой');
+      }
+      chunks.push(chunk);
+    }
+    return `data:image/png;base64,${Buffer.concat(chunks, total).toString('base64')}`;
   });
   handle('auth:skin', async file => {
     const account = currentAccount(settings.get());
@@ -1104,6 +1183,8 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   stopSessionWatch();
+  stopLogFollow();
+  clearTimeout(session.hideTimer);
   settings?.flush();
 });
 

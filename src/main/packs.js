@@ -20,8 +20,19 @@ function trashDir(root, kind) {
   return path.join(root, 'launcher', 'removed', KINDS[kind] ? kind : '');
 }
 
+function validEntryName(name) {
+  const raw = String(name || '');
+  if (!raw || raw === '.' || raw === '..' || raw.startsWith('.')
+    || /[\\/:\0\x00-\x1f]/.test(raw) || /[. ]$/.test(raw)) {
+    throw new Error('Некорректное имя файла');
+  }
+  return raw;
+}
+
 function safeName(name) {
-  const base = path.basename(String(name || '')).replace(/[^\w.\-+() ]+/g, '_').replace(/^\.+/, '');
+  const base = path.basename(String(name || ''))
+    .replace(/[^\p{L}\p{N}.\-+() \[\]]+/gu, '_')
+    .replace(/^\.+|[. ]+$/g, '');
   if (!base || base === '.' || base === '..') throw new Error('Некорректное имя файла');
   return base;
 }
@@ -167,7 +178,7 @@ async function add(root, kind, files) {
 }
 
 async function setOn(root, kind, file, on) {
-  const name = safeName(file);
+  const name = validEntryName(file);
   if (kind === 'resourcepack') {
     const options = path.join(root, 'options.txt');
     const text = await readText(options);
@@ -188,6 +199,7 @@ async function setOn(root, kind, file, on) {
     return;
   }
   if (kind === 'shader') {
+    if (!on && await activeShader(root) !== name) return;
     const props = path.join(root, 'config', 'iris.properties');
     await writeLine(props, 'shaderPack', on ? name : '', '=');
     await writeLine(props, 'enableShaders', on ? 'true' : 'false', '=');
@@ -196,24 +208,33 @@ async function setOn(root, kind, file, on) {
   throw new Error('Неизвестный раздел');
 }
 
+const removedState = new Map();
+
 async function remove(root, kind, file) {
-  const name = safeName(file);
+  const name = validEntryName(file);
   const trash = trashDir(root, kind);
   await fsp.mkdir(trash, { recursive: true });
-  await setOn(root, kind, name, false).catch(() => {});
+  const wasOn = kind === 'shader'
+    ? await activeShader(root) === name
+    : (await enabledPacks(root)).has(name);
   const from = path.join(contentDir(root, kind), name);
   const to = path.join(trash, name);
   await fsp.rm(to, { recursive: true, force: true });
   await fsp.rename(from, to);
+  if (wasOn) await setOn(root, kind, name, false).catch(() => {});
+  removedState.set(`${path.resolve(root)}|${kind}|${name}`, wasOn);
   const now = new Date();
   await fsp.utimes(to, now, now).catch(() => {});
   return name;
 }
 
 async function restore(root, kind, token) {
-  const name = safeName(token);
+  const name = validEntryName(token);
   await fsp.rename(path.join(trashDir(root, kind), name), path.join(contentDir(root, kind), name));
-  await setOn(root, kind, name, true);
+  const key = `${path.resolve(root)}|${kind}|${name}`;
+  const shouldEnable = removedState.has(key) ? removedState.get(key) : true;
+  removedState.delete(key);
+  if (shouldEnable) await setOn(root, kind, name, true);
 }
 
 async function emptyTrash(root, moveToRecycleBin) {
@@ -234,4 +255,4 @@ async function emptyTrash(root, moveToRecycleBin) {
   }
 }
 
-module.exports = { list, add, place, setOn, remove, restore, emptyTrash, contentDir, safeName };
+module.exports = { list, add, place, setOn, remove, restore, emptyTrash, contentDir, safeName, validEntryName };

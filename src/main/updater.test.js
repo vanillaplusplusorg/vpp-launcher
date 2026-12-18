@@ -6,15 +6,25 @@ const fs = require('fs');
 const fsp = require('fs/promises');
 const os = require('os');
 const path = require('path');
-const { cmp, downloadHostOk, digestOf, assetFor, shQuote, batQuote, spawnHiddenCmd } = require('./updater');
+const { cmp, downloadHostOk, digestOf, assetFor, shQuote, batQuote, spawnHiddenCmd, canWrite } = require('./updater');
 
 test('a beta is older than the stable release with the same numbers', () => {
   assert.ok(cmp('1.1.11-beta.1', '1.1.11') < 0);
   assert.ok(cmp('1.1.11-beta.1', '1.1.10') > 0);
   assert.ok(cmp('1.1.11-beta.2', '1.1.11-beta.1') > 0);
   assert.ok(cmp('1.2.5-beta-2', '1.2.5-beta-1') > 0);
+  assert.ok(cmp('1.2.5-beta-10', '1.2.5-beta-2') > 0);
+  assert.ok(cmp('1.2.5-beta.10', '1.2.5-beta.2') > 0);
   assert.equal(cmp('1.1.10', '1.1.10'), 0);
   assert.ok(cmp('1.1.10', '1.1.9') > 0);
+});
+
+test('canWrite probes actual file creation instead of Windows W_OK', async t => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'vpp-canwrite-'));
+  t.after(() => fsp.rm(dir, { recursive: true, force: true }));
+  assert.equal(await canWrite(dir), true);
+  assert.equal(await canWrite(path.join(dir, 'missing')), false);
+  assert.deepEqual(await fsp.readdir(dir), []);
 });
 
 test('release assets use the same architecture names as the build configuration', () => {

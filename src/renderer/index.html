@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="fonts.css">
 <link rel="stylesheet" href="loader.css">
 </head>
-<body class="app">
+<body>
 
 <!-- Material icons -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -53,9 +53,30 @@
     <div class="backdrop">
       <canvas id="pano"></canvas>
       <div class="world" id="world"></div>
-      <canvas id="petals"></canvas>
       <div class="shade"></div>
+      <canvas id="petals"></canvas>
       <div class="shade deep"></div>
+    </div>
+
+    <div class="garland" aria-hidden="true">
+      <svg viewBox="0 0 660 40" preserveAspectRatio="none">
+        <defs>
+          <radialGradient id="gWarm" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#ffe5a3" stop-opacity=".95"/><stop offset="45%" stop-color="#ffc857" stop-opacity=".32"/><stop offset="100%" stop-color="#ffc857" stop-opacity="0"/></radialGradient>
+          <radialGradient id="gIce" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#dff6ff" stop-opacity=".95"/><stop offset="45%" stop-color="#8ed8ff" stop-opacity=".32"/><stop offset="100%" stop-color="#8ed8ff" stop-opacity="0"/></radialGradient>
+          <radialGradient id="gRose" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#ffd2e2" stop-opacity=".95"/><stop offset="45%" stop-color="#ff8fb8" stop-opacity=".32"/><stop offset="100%" stop-color="#ff8fb8" stop-opacity="0"/></radialGradient>
+          <radialGradient id="gCream" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#ffffff" stop-opacity=".95"/><stop offset="45%" stop-color="#ffe8bd" stop-opacity=".30"/><stop offset="100%" stop-color="#ffe8bd" stop-opacity="0"/></radialGradient>
+        </defs>
+        <path class="cord" d="M 0,3 Q 110,22 220,7 Q 330,24 440,7 Q 550,22 660,3" fill="none" stroke-width="1.25"/>
+        <g class="bulb" transform="translate(52,12)"><circle r="10" fill="url(#gWarm)"/><rect x="-1.6" y="-4" width="3.2" height="2.6" rx=".7" class="cap"/><ellipse cy="1.8" rx="2.6" ry="3.6" fill="#ffd982"/></g>
+        <g class="bulb b2" transform="translate(110,15)"><circle r="10" fill="url(#gIce)"/><rect x="-1.6" y="-4" width="3.2" height="2.6" rx=".7" class="cap"/><ellipse cy="1.8" rx="2.6" ry="3.6" fill="#a8e4ff"/></g>
+        <g class="bulb b3" transform="translate(168,12)"><circle r="10" fill="url(#gRose)"/><rect x="-1.6" y="-4" width="3.2" height="2.6" rx=".7" class="cap"/><ellipse cy="1.8" rx="2.6" ry="3.6" fill="#ffa3c4"/></g>
+        <g class="bulb b4" transform="translate(272,13)"><circle r="10" fill="url(#gCream)"/><rect x="-1.6" y="-4" width="3.2" height="2.6" rx=".7" class="cap"/><ellipse cy="1.8" rx="2.6" ry="3.6" fill="#fff2d6"/></g>
+        <g class="bulb" transform="translate(330,17)"><circle r="10" fill="url(#gWarm)"/><rect x="-1.6" y="-4" width="3.2" height="2.6" rx=".7" class="cap"/><ellipse cy="1.8" rx="2.6" ry="3.6" fill="#ffd982"/></g>
+        <g class="bulb b2" transform="translate(388,13)"><circle r="10" fill="url(#gIce)"/><rect x="-1.6" y="-4" width="3.2" height="2.6" rx=".7" class="cap"/><ellipse cy="1.8" rx="2.6" ry="3.6" fill="#a8e4ff"/></g>
+        <g class="bulb b3" transform="translate(492,12)"><circle r="10" fill="url(#gRose)"/><rect x="-1.6" y="-4" width="3.2" height="2.6" rx=".7" class="cap"/><ellipse cy="1.8" rx="2.6" ry="3.6" fill="#ffa3c4"/></g>
+        <g class="bulb b4" transform="translate(550,15)"><circle r="10" fill="url(#gCream)"/><rect x="-1.6" y="-4" width="3.2" height="2.6" rx=".7" class="cap"/><ellipse cy="1.8" rx="2.6" ry="3.6" fill="#fff2d6"/></g>
+        <g class="bulb" transform="translate(608,11)"><circle r="10" fill="url(#gWarm)"/><rect x="-1.6" y="-4" width="3.2" height="2.6" rx=".7" class="cap"/><ellipse cy="1.8" rx="2.6" ry="3.6" fill="#ffd982"/></g>
+      </svg>
     </div>
 
     <div class="titlebar">
@@ -69,12 +90,15 @@
     <!-- ================================================================ sidebar -->
     <aside class="sidebar glass enter" style="--i:0">
       <div class="brand">
-        <div class="logo"></div>
+        <div class="logo-wrap" title="На главную">
+          <div class="logo"></div>
+          <img class="santa-hat" src="assets/santa-hat.svg" alt="" aria-hidden="true">
+        </div>
       </div>
       <div class="hair"></div>
 
       <div class="group">Лоадер</div>
-      <nav class="nav-list" id="nav">
+      <nav class="nav-list">
         <div class="nav-wash" id="navWash"></div>
         <button class="nav on" data-page="home"><svg class="ic"><use href="#i-home"/></svg><span>Главная</span></button>
         <button class="nav" data-page="mods"><svg class="ic"><use href="#i-puzzle"/></svg><span>Моды</span><em class="count" id="navMods" title="Включено">0</em></button>
@@ -102,7 +126,7 @@
       <!-- ============================================================ home -->
       <section class="page home on" data-page="home">
         <div class="hero">
-          <div class="caps st" style="--i:1">Рад видеть, <span data-nick-upper></span></div>
+          <div class="caps st" style="--i:1"><img class="candy-badge" src="assets/candy-cane.png" alt="" aria-hidden="true"><span><span id="greetPrefix">Рад видеть,</span> <span data-nick-upper></span><span id="greetSuffix"></span></span></div>
           <h1 class="st" style="--i:2">Minecraft</h1>
           <p class="body st" style="--i:3"><span data-stack>Minecraft 26.3</span> · <span data-mods-text>0 модов</span><span id="packLine" hidden></span> <button type="button" class="pack-notes-btn" id="packNotesBtn" hidden>Изменения</button></p>
 
@@ -130,7 +154,7 @@
 
         <div class="cards">
           <div class="card glass st" style="--i:3">
-            <div class="card-head"><svg class="ic"><use href="#i-news"/></svg><span id="newsTitle">Что нового</span><em id="newsTag"></em></div>
+            <div class="card-head"><svg class="ic"><use href="#i-news"/></svg><span id="newsTitle">Что нового</span><em id="newsTag"></em><img class="candy-mini" src="assets/candy-cane.png" alt="" aria-hidden="true"></div>
             <ul class="news" id="news"></ul>
           </div>
           <div class="card glass st" style="--i:4">
@@ -446,6 +470,7 @@
                 <div class="set-col">
                   <div class="set-name">Фон <span class="set-sub inline-sub" id="bgName">Сакура</span></div>
                   <div class="backgrounds" id="backgrounds">
+                    <button class="bg-thumb bg-winter" data-bg="winter" title="Зима"></button>
                     <button class="bg-thumb bg-sakura" data-bg="sakura" title="Сакура"></button>
                     <button class="bg-thumb bg-end" data-bg="end" title="Энд"></button>
                     <button class="bg-thumb custom" data-bg="custom" title="Своя картинка" hidden></button>
@@ -454,8 +479,12 @@
                 </div>
               </div>
               <div class="set st" style="--i:4">
-                <div><div class="set-name">Частицы</div><div class="set-sub">Лепестки у сакуры, пыль у Энда</div></div>
+                <div><div class="set-name">Частицы</div><div class="set-sub">Снег зимой, лепестки у сакуры, пыль у Энда</div></div>
                 <button class="switch on" data-key="particles"></button>
+              </div>
+              <div class="set st" style="--i:4">
+                <div><div class="set-name">Новогоднее оформление</div><div class="set-sub">Шапка на логотипе, гирлянда, снегопад и леденцовый прогресс</div></div>
+                <button class="switch on" data-key="festive"></button>
               </div>
 
               <div class="group-label st" style="--i:5">Игра</div>

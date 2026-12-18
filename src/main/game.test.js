@@ -61,7 +61,19 @@ test('Java arguments are checked after parsing quotes and when building the comm
     ['-XX:+UseZGC', '-Dexample=two words', '-Xms1G']);
   assert.deepEqual(checkedJvmArgs('--add-opens java.base/java.lang=ALL-UNNAMED'),
     ['--add-opens', 'java.base/java.lang=ALL-UNNAMED']);
-  for (const text of ['"@settings.txt"', '-XX:OnError=example', '-XX:OnOutOfMemoryError=example', '-javaagent:example']) {
+  for (const text of [
+    '"@settings.txt"',
+    '-XX:OnError=example',
+    '-XX:OnOutOfMemoryError=example',
+    '-javaagent:example',
+    '-Dfabric.addMods=/tmp/evil.jar',
+    '-Djava.library.path=/tmp/native',
+    '-Djna.boot.library.path=/tmp/native',
+    '-Djava.system.class.loader=Evil',
+    '-Xpatch:java.base=/tmp',
+    '--add-opens',
+    '--add-opens -Xmx4G',
+  ]) {
     assert.throws(() => checkedJvmArgs(text), /Недопустимый аргумент/);
     assert.throws(() => buildCommand({
       root: 'game',

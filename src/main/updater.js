@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('crypto');
 const fs = require('fs');
 const fsp = require('fs/promises');
 const os = require('os');
@@ -23,6 +24,23 @@ function piece(seg) {
     : { n: parseInt(s.slice(0, i), 10) || 0, pre: s.slice(i + 1) };
 }
 
+function cmpPre(a, b) {
+  const pa = a.split(/[.-]/);
+  const pb = b.split(/[.-]/);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    if (i >= pa.length) return -1;
+    if (i >= pb.length) return 1;
+    const sa = pa[i], sb = pb[i];
+    if (sa === sb) continue;
+    const na = /^\d+$/.test(sa), nb = /^\d+$/.test(sb);
+    if (na && nb) return Number(sa) - Number(sb);
+    if (na !== nb) return na ? -1 : 1;
+    return sa < sb ? -1 : 1;
+  }
+  return 0;
+}
+
 function cmp(a, b) {
   const pa = String(a).replace(/^v/, '').split('.').map(piece);
   const pb = String(b).replace(/^v/, '').split('.').map(piece);
@@ -35,7 +53,7 @@ function cmp(a, b) {
     if (da.pre !== db.pre) {
       if (!da.pre) return 1;
       if (!db.pre) return -1;
-      return da.pre < db.pre ? -1 : 1;
+      return cmpPre(da.pre, db.pre);
     }
   }
   return 0;
@@ -118,7 +136,7 @@ async function download(info, dir, onProgress) {
   const dest = path.join(dir, info.name);
   let done = 0;
   await downloadFile(info.url, dest, {
-    sha256: info.sha256, size: info.size || undefined,
+    sha256: info.sha256, size: info.size || undefined, attempts: 3,
     onBytes: n => {
       done += n;
       onProgress?.({ done, total: info.size || done });
@@ -127,9 +145,15 @@ async function download(info, dir, onProgress) {
   return dest;
 }
 
+function tarBin() {
+  return process.platform === 'win32'
+    ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')
+    : 'tar';
+}
+
 function extract(archive, dest) {
   return new Promise((resolve, reject) => {
-    const child = spawn('tar', ['-xf', archive, '-C', dest], { windowsHide: true });
+    const child = spawn(tarBin(), ['-xf', archive, '-C', dest], { windowsHide: true, stdio: 'ignore' });
     child.on('error', reject);
     child.on('exit', code => (code === 0 ? resolve() : reject(new Error(`Не удалось распаковать обновление (${code})`))));
   });
@@ -208,12 +232,23 @@ function shQuote(p) {
 }
 
 async function canWrite(dir) {
+  const probe = path.join(dir, `.vpp-write-${crypto.randomUUID()}.tmp`);
   try {
-    await fsp.access(dir, fs.constants.W_OK);
+    const handle = await fsp.open(probe, 'wx');
+    await handle.close();
+    await fsp.unlink(probe).catch(() => {});
     return true;
   } catch {
     return false;
   }
+}
+
+async function writeUnixScript(lines) {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'vpp-upd-'));
+  const script = path.join(dir, 'update.sh');
+  const body = [...lines, `rm -rf ${shQuote(dir)}`].join('\n');
+  await fsp.writeFile(script, body, { encoding: 'utf8', flag: 'wx', mode: 0o700 });
+  return script;
 }
 
 async function scheduleReplace(file, info) {
@@ -273,9 +308,8 @@ async function scheduleReplace(file, info) {
     await extract(file, work);
     const next = await findApp(work);
     if (!next) throw new Error('Не нашёл приложение в обновлении');
-    const script = path.join(os.tmpdir(), `vanilla-plus-update-${process.pid}.sh`);
     const backup = `${current}.previous-${process.pid}`;
-    await fsp.writeFile(script, [
+    const script = await writeUnixScript([
       '#!/bin/sh',
       unixWait,
       `mv ${shQuote(current)} ${shQuote(backup)} || exit 1`,
@@ -287,9 +321,7 @@ async function scheduleReplace(file, info) {
       'fi',
       `open ${shQuote(current)}`,
       `rm -rf ${shQuote(cache)}`,
-      'rm -f "$0"',
-    ].join('\n'), 'utf8');
-    await fsp.chmod(script, 0o755);
+    ]);
     spawnLater('/bin/sh', ['-c', `nohup /bin/sh ${shQuote(script)} >/dev/null 2>&1 &`]);
     return { restart: true };
   }
@@ -297,9 +329,8 @@ async function scheduleReplace(file, info) {
   if (process.env.APPIMAGE && info.name.endsWith('.AppImage')) {
     const target = process.env.APPIMAGE;
     if (!await canWrite(path.dirname(target))) return { restart: false, file };
-    const script = path.join(os.tmpdir(), `vanilla-plus-update-${process.pid}.sh`);
     const stage = `${target}.next-${process.pid}`;
-    await fsp.writeFile(script, [
+    const script = await writeUnixScript([
       '#!/bin/sh',
       unixWait,
       `if cp -f ${shQuote(file)} ${shQuote(stage)} && chmod +x ${shQuote(stage)} && mv -f ${shQuote(stage)} ${shQuote(target)}; then`,
@@ -308,9 +339,7 @@ async function scheduleReplace(file, info) {
       'else',
       `  rm -f ${shQuote(stage)}`,
       'fi',
-      'rm -f "$0"',
-    ].join('\n'), 'utf8');
-    await fsp.chmod(script, 0o755);
+    ]);
     spawnLater('/bin/sh', ['-c', `nohup /bin/sh ${shQuote(script)} >/dev/null 2>&1 &`]);
     return { restart: true };
   }
@@ -321,18 +350,15 @@ async function scheduleReplace(file, info) {
     const names = await fsp.readdir(work);
     const only = names.length === 1 ? path.join(work, names[0]) : work;
     const source = (await fsp.stat(only)).isDirectory() ? only : work;
-    const script = path.join(os.tmpdir(), `vanilla-plus-update-${process.pid}.sh`);
     const exe = process.execPath;
-    await fsp.writeFile(script, [
+    const script = await writeUnixScript([
       '#!/bin/sh',
       unixWait,
       `cp -a ${shQuote(source)}/. ${shQuote(install)}/ || exit 1`,
       `chmod +x ${shQuote(exe)}`,
       `${shQuote(exe)} >/dev/null 2>&1 &`,
       `rm -rf ${shQuote(cache)}`,
-      'rm -f "$0"',
-    ].join('\n'), 'utf8');
-    await fsp.chmod(script, 0o755);
+    ]);
     spawnLater('/bin/sh', ['-c', `nohup /bin/sh ${shQuote(script)} >/dev/null 2>&1 &`]);
     return { restart: true };
   }
@@ -376,4 +402,4 @@ async function install(config, beta, onProgress) {
   }
 }
 
-module.exports = { check, install, cmp, downloadHostOk, digestOf, assetFor, batQuote, shQuote, spawnHiddenCmd };
+module.exports = { check, install, cmp, downloadHostOk, digestOf, assetFor, batQuote, shQuote, spawnHiddenCmd, canWrite };

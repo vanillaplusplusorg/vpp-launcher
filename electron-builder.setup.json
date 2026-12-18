@@ -13,10 +13,11 @@
   },
   "files": [
     "src/setup/**/*",
+    "!src/setup/uninstall*",
     "src/renderer/fonts.css",
     "src/renderer/fonts/**/*",
     "src/renderer/assets/logo.png",
-    "src/setup/assets/backdrop.jpg",
+    "src/renderer/assets/santa-hat.svg",
     "build/icon.png",
     "launcher.config.json",
     "package.json",

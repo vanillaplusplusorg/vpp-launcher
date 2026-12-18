@@ -8,18 +8,31 @@ const { Readable, Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const { fetchWithRetry, sha1File, abortableSleep } = require('./util');
 
-async function downloadFile(url, file, { sha1, sha256, size, signal, onBytes, attempts = 1 } = {}) {
+async function downloadFile(url, file, { sha1, sha256, size, signal, onBytes, attempts = 1, idleMs = 30000 } = {}) {
   const dir = path.dirname(file);
   await fsp.mkdir(dir, { recursive: true });
   const tmp = path.join(dir, `.download-${crypto.randomUUID()}.part`);
   const checksum = sha256 || sha1;
   for (let attempt = 1; ; attempt++) {
     let got = 0;
+    const idleAbort = new AbortController();
+    let idleTimer = null;
+    const bumpIdle = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        idleAbort.abort(Object.assign(new Error('Таймаут загрузки'), { name: 'TimeoutError' }));
+      }, idleMs);
+      idleTimer.unref?.();
+    };
+    const reqSignal = signal ? AbortSignal.any([signal, idleAbort.signal]) : idleAbort.signal;
+    bumpIdle();
     try {
-      const res = await fetchWithRetry(url, { signal }, attempts > 1 ? 1 : 3);
+      const res = await fetchWithRetry(url, { signal: reqSignal, timeoutMs: 0 }, attempts > 1 ? 1 : 3);
+      bumpIdle();
       const hash = checksum ? crypto.createHash(sha256 ? 'sha256' : 'sha1') : null;
       const counter = new Transform({
         transform(chunk, _enc, done) {
+          bumpIdle();
           if (size != null && got + chunk.length > size) return done(new Error(`Размер файла не совпал: ${path.basename(file)}`));
           got += chunk.length;
           hash?.update(chunk);
@@ -27,7 +40,7 @@ async function downloadFile(url, file, { sha1, sha256, size, signal, onBytes, at
           done(null, chunk);
         },
       });
-      await pipeline(Readable.fromWeb(res.body), counter, fs.createWriteStream(tmp), { signal });
+      await pipeline(Readable.fromWeb(res.body), counter, fs.createWriteStream(tmp), { signal: reqSignal });
       if (size != null && got !== size) throw new Error(`Размер файла не совпал: ${path.basename(file)}`);
       if (hash && hash.digest('hex') !== checksum.toLowerCase()) {
         throw new Error(`Контрольная сумма не сошлась: ${path.basename(file)}`);
@@ -40,7 +53,9 @@ async function downloadFile(url, file, { sha1, sha256, size, signal, onBytes, at
       if (got) onBytes?.(-got);
       if (attempt === attempts || signal?.aborted) throw e;
       if (e.status && e.status >= 400 && e.status < 500 && e.status !== 429) throw e;
-      if (!got && e.status !== undefined) await abortableSleep(600 * attempt, signal);
+      await abortableSleep(600 * attempt, signal);
+    } finally {
+      clearTimeout(idleTimer);
     }
   }
 }

@@ -4,7 +4,6 @@
   --smoke: 22 12 16;
   --glass-a: .78;
 
-  --r-window: 14px;
   --r-pane: 14px;
   --r-btn: 8px;
   --r-row: 10px;
@@ -87,12 +86,12 @@ svg.ic { width: 15px; height: 15px; fill: currentColor; flex: none; }
 .window.paned .shade.deep { opacity: 1; }
 
 .titlebar {
-  position: absolute; left: 0; right: 0; top: 0; height: 52px;
+  position: absolute; left: 230px; right: 0; top: 0; height: 52px;
   z-index: 5;
   -webkit-app-region: drag;
 }
 .proto {
-  position: absolute; left: 258px; top: 19px;
+  position: absolute; left: 28px; top: 19px;
   font-size: 10px; font-weight: 500; letter-spacing: .02em;
   color: var(--faint);
 }
@@ -141,18 +140,40 @@ svg.ic { width: 15px; height: 15px; fill: currentColor; flex: none; }
   z-index: 3;
   box-shadow: 0 12px 40px rgb(0 0 0 / .28);
 }
-.brand { height: 66px; display: grid; place-items: center; flex: none; }
-.logo {
+.brand { height: 66px; display: grid; place-items: center; flex: none; -webkit-app-region: drag; }
+.logo-wrap {
+  position: relative;
   width: 44px; height: 44px;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: transform .5s var(--ease);
+}
+.logo-wrap:hover { transform: rotate(-8deg) scale(1.06); }
+.logo {
+  width: 100%; height: 100%;
   background: url(assets/logo.png) center / contain no-repeat, rgb(var(--accent));
   background-blend-mode: multiply;
   -webkit-mask: url(assets/logo.png) center / contain no-repeat;
           mask: url(assets/logo.png) center / contain no-repeat;
   filter: brightness(1.2) drop-shadow(0 0 10px rgb(var(--accent) / .35));
-  cursor: pointer;
-  transition: transform .5s var(--ease);
 }
-.logo:hover { transform: rotate(-8deg) scale(1.06); }
+.santa-hat {
+  position: absolute;
+  width: 31px; height: 27px;
+  top: -10px; right: -10px;
+  transform: rotate(22deg) scale(.75);
+  transform-origin: 45% 80%;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .35s var(--ease), transform .42s var(--ease);
+}
+#win.festive .santa-hat {
+  opacity: 1;
+  transform: rotate(22deg) scale(1);
+}
+#win.festive .logo-wrap:hover .santa-hat {
+  transform: rotate(28deg) translateY(-1px) scale(1.04);
+}
 .sidebar > .hair { margin: 0 6px; }
 .group {
   font-size: 11.5px; font-weight: 500; color: var(--dim);
@@ -704,7 +725,7 @@ svg.ic { width: 15px; height: 15px; fill: currentColor; flex: none; }
   transition: transform .4s var(--ease), width .4s var(--ease);
 }
 
-.backgrounds { display: flex; gap: 8px; }
+.backgrounds { display: flex; flex-wrap: wrap; gap: 8px; }
 .bg-thumb {
   position: relative; flex: none;
   width: 84px; height: 50px; border-radius: 9px;
@@ -715,6 +736,7 @@ svg.ic { width: 15px; height: 15px; fill: currentColor; flex: none; }
 .bg-thumb:hover { transform: translateY(-2px); }
 .bg-thumb:not(.on):not(.add) { filter: brightness(.7); }
 .bg-thumb:not(.on):not(.add):hover { filter: none; }
+.bg-thumb.bg-winter { background-image: url(assets/thumb_winter.jpg); }
 .bg-thumb.bg-sakura { background-image: url(assets/thumb_sakura.jpg); }
 .bg-thumb.bg-end { background-image: url(assets/thumb_end.jpg); }
 .bg-thumb .badge { right: -5px; bottom: -5px; width: 17px; height: 17px; }
@@ -1505,6 +1527,152 @@ svg.ic { width: 15px; height: 15px; fill: currentColor; flex: none; }
   color: var(--warn);
 }
 
+/* ------------------------------------------------------------------ festive */
+
+.garland {
+  position: absolute; left: 368px; right: 92px; top: 0; height: 40px;
+  z-index: 4;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-10px);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+          mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+  transition: opacity .45s var(--ease), transform .45s var(--ease), visibility 0s .45s;
+}
+.garland svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.garland .cord { stroke: rgb(255 255 255 / .24); }
+.garland .cap { fill: rgb(255 240 210 / .55); }
+#win.festive .garland {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition: opacity .45s var(--ease), transform .45s var(--ease), visibility 0s;
+}
+#win.festive .garland .bulb { animation: twinkle 3.6s ease-in-out infinite; }
+#win.festive .garland .bulb.b2 { animation-delay: -0.9s; animation-duration: 4.1s; }
+#win.festive .garland .bulb.b3 { animation-delay: -1.8s; animation-duration: 3.3s; }
+#win.festive .garland .bulb.b4 { animation-delay: -2.7s; animation-duration: 4.5s; }
+@keyframes twinkle {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .52; }
+}
+:root.light .garland .cord { stroke: rgb(45 55 75 / .28); }
+:root.light .garland .cap { fill: rgb(70 60 55 / .6); }
+:root.light .garland .bulb { filter: drop-shadow(0 1px 2px rgb(60 35 45 / .42)); }
+
+.candy-badge, .candy-mini {
+  display: none;
+  object-fit: contain;
+  pointer-events: none;
+}
+#win.festive .hero .caps {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+#win.festive .candy-badge {
+  display: inline-block;
+  width: auto; height: 22px;
+  transform: translateY(-1px) rotate(-14deg);
+  filter: brightness(1.08) saturate(1.18) drop-shadow(0 1px 4px rgb(0 0 0 / .5));
+  transition: transform .35s var(--ease);
+}
+#win.festive .hero .caps:hover .candy-badge {
+  transform: translateY(-1px) rotate(10deg) scale(1.12);
+}
+#win.festive .candy-mini {
+  display: inline-block;
+  width: auto; height: 18px;
+  margin-left: 5px;
+  transform: rotate(14deg);
+  filter: brightness(1.08) saturate(1.18) drop-shadow(0 1px 3px rgb(0 0 0 / .45));
+}
+
+/* Festive crimson-red sidebar tint instead of Sakura pink */
+#win.festive .sidebar {
+  --accent: 218 46 64;
+  --smoke: 30 10 13;
+  box-shadow: inset 0 0 0 1px rgb(235 72 90 / .16), 0 12px 40px rgb(0 0 0 / .32);
+}
+#win.festive .logo {
+  background: url(assets/logo.png) center / contain no-repeat, #fff;
+  filter: drop-shadow(0 0 10px rgb(255 255 255 / .32));
+}
+#win.festive .sidebar .nav-wash {
+  background: rgb(224 52 70 / .16);
+}
+:root.light #win.festive .sidebar {
+  --accent: 196 36 54;
+  --accent-text: rgb(168 24 44);
+  background: rgb(252 242 244 / .94);
+  box-shadow: inset 0 0 0 1px rgb(196 36 54 / .16), 0 10px 30px rgb(0 0 0 / .08);
+}
+:root.light #win.festive .logo {
+  background: linear-gradient(145deg, #a8182c, #d63246);
+  background-blend-mode: normal;
+  filter: drop-shadow(0 2px 6px rgb(168 24 44 / .32));
+}
+:root.light #win.festive .sidebar .nav-wash {
+  background: rgb(196 36 54 / .11);
+}
+
+/* Festive candy-cane Play button (idle & loading progress) */
+#win.festive .play:not(.busy):not(.running) {
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / .12), rgb(16 7 11 / .16) 55%, rgb(12 5 8 / .32)),
+    repeating-linear-gradient(
+      -45deg,
+      #b6203b 0 11px,
+      #da5e73 11px 22px
+    );
+  background-size: 100% 100%, 31px 31px;
+  color: #fff;
+  box-shadow: inset 0 0 0 1px rgb(255 220 228 / .24);
+}
+#win.festive .play:not(.busy):not(.running):hover {
+  box-shadow: inset 0 0 0 1px rgb(255 230 236 / .38), 0 6px 26px rgb(214 48 76 / .46);
+  animation: candyIdleSlide 1.5s linear infinite;
+}
+#win.festive .play:not(.busy):not(.running) .lbl,
+#win.festive .play:not(.busy):not(.running) .ic {
+  color: #fff;
+  text-shadow: 0 1px 2px rgb(0 0 0 / .48);
+}
+@keyframes candyIdleSlide {
+  from { background-position: 0 0, 0 0; }
+  to   { background-position: 0 0, 31px 0; }
+}
+#win.festive .play.busy {
+  background: color-mix(in srgb, rgb(var(--accent)) 14%, #1a1015);
+  color: #fff;
+  box-shadow: inset 0 0 0 1px rgb(255 215 225 / .22);
+}
+#win.festive .play.busy .fill {
+  background: repeating-linear-gradient(
+    -45deg,
+    #b6203b 0 11px,
+    #da5e73 11px 22px
+  );
+  background-size: 31px 31px;
+  animation: candySlide 1s linear infinite;
+  box-shadow: inset -1px 0 0 rgb(255 225 232 / .42);
+}
+#win.festive .play.busy .fill::after {
+  background: linear-gradient(180deg, rgb(255 255 255 / .12), rgb(16 7 11 / .18) 55%, rgb(12 5 8 / .34));
+  animation: none;
+}
+#win.festive .play.busy .lbl,
+#win.festive .play.busy .pct,
+#win.festive .play.busy .ic {
+  color: #fff;
+  text-shadow: 0 1px 2px rgb(0 0 0 / .5);
+}
+@keyframes candySlide {
+  from { background-position: 0 0; }
+  to   { background-position: 31px 0; }
+}
+
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation-duration: 0.38s;
@@ -1512,6 +1680,9 @@ svg.ic { width: 15px; height: 15px; fill: currentColor; flex: none; }
 }
 
 @media (max-width: 1000px), (max-height: 600px) {
+  .titlebar { left: 0; }
+  .proto { left: 258px; }
+  .brand { -webkit-app-region: no-drag; }
   .sidebar { top: 52px; overflow: auto; }
   .sidebar > :not(.grow) { flex-shrink: 0; }
   .home { display: flex; flex-direction: column; gap: 16px; overflow: auto; padding: 14px; }
@@ -1524,8 +1695,9 @@ svg.ic { width: 15px; height: 15px; fill: currentColor; flex: none; }
   .window { --sidebar-width: clamp(124px, 26vw, 170px); }
   .sidebar { width: var(--sidebar-width); padding-inline: 5px; }
   .nav { gap: 7px; padding-inline: 7px; }
-  .content { left: calc(var(--sidebar-width) + 22px); }
+  .content, .preview { left: calc(var(--sidebar-width) + 22px); }
   .proto { left: 16px; }
+  .garland { left: 126px; right: 86px; }
   .hero h1 { font-size: 26px; }
   .play-row { margin-top: 16px; }
   .play { min-width: 0; padding-inline: 10px; }

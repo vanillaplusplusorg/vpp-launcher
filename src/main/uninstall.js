@@ -40,29 +40,41 @@ async function removeLinks() {
   await fsp.rm(path.join(app.getPath('desktop'), `${APP_NAME}.lnk`), { force: true }).catch(() => {});
 }
 
-function scheduleWipe(extraDirs) {
-  const install = safeTarget(installDir(), { mustBeOwned: true });
-  const targets = install ? [install] : [];
-  for (const dir of extraDirs) {
-    const clean = safeTarget(dir);
-    if (clean && !targets.some(t => t.toLowerCase() === clean.toLowerCase())) targets.push(clean);
-  }
-  if (!targets.length) return;
+const GAME_SUBDIRS = [
+  'mods', 'config', 'defaultconfigs', 'versions', 'libraries', 'assets',
+  'runtime', 'launcher', 'logs', 'crash-reports', 'saves',
+  'resourcepacks', 'shaderpacks', 'screenshots',
+];
+const GAME_FILES = [
+  'options.txt', 'servers.dat', 'servers.dat_old', 'command_history.txt',
+  'usercache.json', 'usernamecache.json',
+];
+
+function buildUninstallScript({ install, extraDirs = [], gameDir = '', pid = process.pid, vbs = '' }) {
+  const targets = [];
+  const addTarget = dir => {
+    if (dir && !targets.some(t => t.toLowerCase() === dir.toLowerCase())) targets.push(dir);
+  };
+  addTarget(safeTarget(install, { mustBeOwned: true }));
+  for (const dir of extraDirs) addTarget(safeTarget(dir));
+  const cleanGame = safeTarget(gameDir);
+  if (!targets.length && !cleanGame) return '';
+
   const lines = [
     '@echo off',
     'chcp 65001 >nul',
     'set /a N=0',
     ':wait',
-    `tasklist /FI "PID eq ${process.pid}" 2>nul | find "${process.pid}" >nul`,
+    `tasklist /FI "PID eq ${pid}" 2>nul | find "${pid}" >nul`,
     'if errorlevel 1 goto wipe',
     'set /a N+=1',
     'if %N% GEQ 8 goto force',
     'ping -n 2 127.0.0.1 >nul',
     'goto wait',
     ':force',
-    `taskkill /f /pid ${process.pid} >nul 2>&1`,
-    'taskkill /f /im "Vanilla++.exe" >nul 2>&1',
+    `taskkill /f /pid ${pid} >nul 2>&1`,
     ':wipe',
+    'taskkill /f /im "Vanilla++.exe" >nul 2>&1',
     'ping -n 2 127.0.0.1 >nul',
   ];
   for (const dir of targets) {
@@ -80,10 +92,30 @@ function scheduleWipe(extraDirs) {
       `:next${tag}`,
     );
   }
+  // Never rmdir /s /q an arbitrary user-picked gameDir — remove only known Minecraft/launcher entries,
+  // then delete the parent directory only if it is now empty.
+  if (cleanGame && !targets.some(t => t.toLowerCase() === cleanGame.toLowerCase())) {
+    for (const sub of GAME_SUBDIRS) {
+      const q = quote(path.join(cleanGame, sub));
+      lines.push(`if exist ${q} rmdir /s /q ${q}`);
+    }
+    for (const file of GAME_FILES) {
+      const q = quote(path.join(cleanGame, file));
+      lines.push(`if exist ${q} del /f /q ${q}`);
+    }
+    lines.push(`rmdir ${quote(cleanGame)} >nul 2>&1`);
+  }
+  if (vbs) lines.push(`del /q ${quote(vbs)}`);
+  lines.push('(goto) 2>nul & del "%~f0"');
+  return lines.join('\r\n');
+}
+
+function scheduleWipe(extraDirs, gameDir = '') {
   const script = path.join(app.getPath('temp'), `vanilla-plus-uninstall-${process.pid}.cmd`);
   const vbs = script.replace(/\.cmd$/i, '.vbs');
-  lines.push(`del /q ${quote(vbs)}`, '(goto) 2>nul & del "%~f0"');
-  fs.writeFileSync(script, lines.join('\r\n'), 'utf8');
+  const content = buildUninstallScript({ install: installDir(), extraDirs, gameDir, pid: process.pid, vbs });
+  if (!content) return;
+  fs.writeFileSync(script, content, 'utf8');
   spawnHiddenCmd(script);
 }
 
@@ -112,11 +144,12 @@ async function run({ wipe, gameDir, javaPath }) {
   if (gameDir) await gpupref.clearOwned(path.join(gameDir, 'runtime'), javaPath || '').catch(() => {});
   await deleteRegistry();
   const extra = [];
+  let wipeGame = '';
   if (wipe) {
     extra.push(app.getPath('userData'));
-    if (gameDir) extra.push(gameDir);
+    if (gameDir) wipeGame = gameDir;
   }
-  scheduleWipe(extra);
+  scheduleWipe(extra, wipeGame);
   setTimeout(() => app.quit(), 250);
   return true;
 }
@@ -163,4 +196,4 @@ function open(info) {
   handle('uninstall:minimize', () => win?.minimize());
 }
 
-module.exports = { open, run, safeTarget };
+module.exports = { open, run, safeTarget, buildUninstallScript };

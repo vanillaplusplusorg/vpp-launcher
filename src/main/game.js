@@ -9,7 +9,7 @@ const java = require('./java');
 const client = require('./client');
 const { Downloader } = require('./download');
 const { offlineUuid } = require('./system');
-const { exists } = require('./util');
+const { exists, insideRoot } = require('./util');
 
 const { ensureAuthlib } = require('./auth');
 
@@ -82,7 +82,7 @@ function seedDirs(root) {
   const list = env => (process.env[env] || '').split(path.delimiter).filter(Boolean);
   const assets = [...bases.map(b => path.join(b, 'assets')), ...list('VANILLA_SEED_ASSETS')];
   const libraries = [...bases.map(b => path.join(b, 'libraries')), ...list('VANILLA_SEED_LIBRARIES')];
-  const notOwn = d => !path.resolve(d).startsWith(own);
+  const notOwn = d => !insideRoot(own, d, { allowRoot: true });
   return { assets: assets.filter(notOwn), libraries: libraries.filter(notOwn) };
 }
 
@@ -106,12 +106,16 @@ function checkedJvmArgs(text) {
   const args = (text.match(/(?:[^\s"]+|"[^"]*")+/g) || []).map(arg => arg.replace(/"/g, ''));
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (/^--(?:add-opens|add-exports|add-reads|add-modules|limit-modules|enable-native-access)$/.test(arg)
-      && args[i + 1] && !/^[-@]/.test(args[i + 1])) {
+    if (/^--(?:add-opens|add-exports|add-reads|add-modules|limit-modules|enable-native-access)$/.test(arg)) {
+      if (!args[i + 1] || /^[-@]/.test(args[i + 1])) {
+        throw new Error('Недопустимый аргумент Java. Уберите файлы аргументов и параметры запуска стороннего кода.');
+      }
       i++;
       continue;
     }
-    if (!arg.startsWith('-') || /^-(?:javaagent|agentlib|agentpath|xbootclasspath|bootclasspath|xrun|xx:(?:onerror|onoutofmemoryerror|flags)(?:=|$))/i.test(arg)
+    if (!arg.startsWith('-')
+      || /^-(?:javaagent|agentlib|agentpath|xbootclasspath|bootclasspath|xrun|xpatch|xx:(?:onerror|onoutofmemoryerror|flags)(?:=|$))/i.test(arg)
+      || /^-D(?:fabric\.(?:addMods|gameJarPath)|java\.(?:system\.class\.loader|library\.path)|org\.lwjgl\.librarypath|jna\.(?:boot\.)?library\.path|javax\.net\.ssl\.trustStore)(?:=|$)/i.test(arg)
       || /^(?:-jar|-cp|-classpath|-p|-m|--)(?:=|$)/.test(arg)
       || /^--(?:class-path|module-path|upgrade-module-path|patch-module|module)(?:=|$)/.test(arg)) {
       throw new Error('Недопустимый аргумент Java. Уберите файлы аргументов и параметры запуска стороннего кода.');

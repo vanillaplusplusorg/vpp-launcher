@@ -36,3 +36,22 @@ test('safeTarget validates install and game paths strictly', () => {
   const game = path.join(process.cwd(), 'MyGame');
   assert.equal(safeTarget(game), path.resolve(game));
 });
+
+test('buildUninstallScript kills running launcher under :wipe and never recursively wipes arbitrary gameDir', () => {
+  const { buildUninstallScript } = loadUninstall();
+  const install = path.join(process.cwd(), 'Vanilla++');
+  const gameDir = path.join(process.cwd(), 'Games');
+  const script = buildUninstallScript({
+    install,
+    extraDirs: [path.join(process.cwd(), 'AppData')],
+    gameDir,
+    pid: 12345,
+    vbs: path.join(process.cwd(), 'u.vbs'),
+  });
+  const wipeIdx = script.indexOf(':wipe');
+  const killIdx = script.indexOf('taskkill /f /im "Vanilla++.exe"');
+  assert.ok(wipeIdx > 0 && killIdx > wipeIdx, 'taskkill must run inside :wipe so open launcher instances are closed');
+  assert.ok(!script.includes(`rmdir /s /q "${path.resolve(gameDir)}"`), 'must not recursively wipe arbitrary gameDir');
+  assert.ok(script.includes(`rmdir /s /q "${path.join(path.resolve(gameDir), 'mods')}"`));
+  assert.ok(script.includes(`rmdir "${path.resolve(gameDir)}" >nul 2>&1`));
+});

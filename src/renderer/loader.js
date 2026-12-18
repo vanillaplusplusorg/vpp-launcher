@@ -3,7 +3,7 @@
   'use strict';
 
   const api = window.vanilla;
-  const { rgbToHsl, hslToRgb, rgbToHsv, hsvToRgb, accentText, petalShade, buttonText } = window.launcherColors;
+  const { rgbToHsl, rgbToHsv, hsvToRgb, accentText, petalShade, buttonText, computeSmoke, rgbHex, hexRgb } = window.launcherColors;
   const $ = (s, root = document) => root.querySelector(s);
   const $$ = (s, root = document) => [...root.querySelectorAll(s)];
   const win = $('#win');
@@ -157,6 +157,7 @@
 
   let boot = null;
   let returnToPlay = false;
+  let phase = 'idle', launching = false;
   const state = {
     page: 'home',
     nick: '',
@@ -188,12 +189,14 @@
 
   // ------------------------------------------------------------------ backdrop: the menu's panoramas, parallax, particles
 
-  // Panoramas use a 3x2 cube-face atlas. Keep the End's view narrow to hide fog seams.
+  // Panoramas use a 3x2 cube-face atlas; static backdrops (winter/custom) use .world with smooth parallax.
   const PANORAMAS = {
+    winter: { label: 'Зима', image: 'assets/winter.jpg', particles: 'snow' },
     sakura: { label: 'Сакура', sheet: 'assets/sakura.jpg', fov: 62, sway: 4.5, parallax: 2.2, maxHalf: 60, particles: 'petals' },
     end: { label: 'Энд', sheet: 'assets/end.jpg', fov: 62, sway: 1.0, parallax: 1.0, maxHalf: 44, particles: 'dust' },
   };
-  let shownPano = 'sakura';
+  const isStaticBg = kind => kind === 'custom' || Boolean(PANORAMAS[kind]?.image);
+  let shownPano = null, customBg = null, picked = null;
 
   const world = $('#world');
   let aimX = 0, aimY = 0, curX = 0, curY = 0, clock = 0;
@@ -201,10 +204,15 @@
     const r = win.getBoundingClientRect();
     aimX = (e.clientX - r.left) / r.width * 2 - 1;
     aimY = (e.clientY - r.top) / r.height * 2 - 1;
+    wakeBackdrop();
   });
 
   const panoCanvas = $('#pano');
-  const pano = makePano(panoCanvas);
+  let pano = null;
+  function getPano() {
+    if (!pano) pano = makePano(panoCanvas);
+    return pano;
+  }
 
   function makePano(cv) {
     const dpr = Math.min(1.5, devicePixelRatio || 1);
@@ -318,7 +326,7 @@
   }
 
   function drawPano() {
-    if (!pano) return;
+    if (!pano || !shownPano) return;
     const p = PANORAMAS[shownPano];
     const rad = Math.PI / 180;
     const aspect = 1120 / 680;
@@ -328,11 +336,12 @@
     pano.draw(shownPano, yaw, pitch, tanHalf, aspect);
   }
 
-  // Sakura petals fall; End particles rise.
+  // Sakura petals fall; End particles rise; Winter/festive brings gentle snowfall.
   const canvas = $('#petals'), ctx = canvas.getContext('2d');
   const DUST_COLORS = ['#cdb8ff', '#b79cff', '#e4d8ff', '#a98cf5'];
+  const SNOW_COLORS = ['#ffffff', '#eef7ff', '#d9eeff', '#f7fbff'];
   const PETAL_SHADES = [0.45, 0.1, 0.62, -0.1, 0.28];
-  let particleKind = 'petals';
+  let particleKind = 'snow';
   const petals = [];
   (function sizeCanvas() {
     const dpr = Math.min(2, devicePixelRatio || 1);
@@ -342,6 +351,24 @@
   })();
   function petal(anywhere) {
     const depth = Math.random();
+    if (particleKind === 'snow') {
+      return {
+        kind: 'snow',
+        x: Math.random() * 1200 - 40,
+        y: anywhere ? Math.random() * 680 : -16 - Math.random() * 140,
+        size: 1.4 + depth * 2.9,
+        vy: 15 + depth * 28,
+        vx: -4 + (Math.random() - 0.5) * 10,
+        sway: Math.random() * Math.PI * 2,
+        swayAmp: 6 + depth * 12,
+        crystal: depth > 0.72,
+        rot: Math.random() * Math.PI,
+        spin: (Math.random() - 0.5) * 0.9,
+        color: SNOW_COLORS[(Math.random() * SNOW_COLORS.length) | 0],
+        alpha: .38 + depth * .46,
+        fade: anywhere ? 0 : 1,
+      };
+    }
     if (particleKind === 'dust') {
       return {
         kind: 'dust',
@@ -381,19 +408,60 @@
     particleKind = kind;
     petals.forEach(p => { p.out = true; });
   }
-  for (let i = 0; i < 46; i++) petals.push(Object.assign(petal(true), { fade: 1 }));
+  for (let i = 0; i < 68; i++) petals.push(Object.assign(petal(true), { fade: 1 }));
 
   function drawParticles(dt) {
     ctx.clearRect(0, 0, 1120, 680);
+    const activeCount = particleKind === 'snow' ? petals.length : 46;
     for (let i = 0; i < petals.length; i++) {
       let p = petals[i];
-      if (p.out) {
+      if (i >= activeCount) {
+        if (!p.out || p.fade <= 0) continue;
+        p.fade = Math.max(0, p.fade - dt * 1.6);
+        if (p.fade <= 0) continue;
+      } else if (p.out) {
         p.fade -= dt * 1.6;
         if (p.fade <= 0) p = petals[i] = petal(true);
       } else if (p.fade < 1) {
         p.fade = Math.min(1, p.fade + dt * 0.8);
       }
       p.sway += dt * 1.3;
+      if (p.kind === 'snow') {
+        p.x += (p.vx + Math.sin(p.sway * 0.85) * p.swayAmp - curX * (2.5 + p.size)) * dt;
+        p.y += p.vy * dt;
+        p.rot += p.spin * dt;
+        if (p.y > 700 || p.x < -50 || p.x > 1170) petals[i] = petal(false);
+        const a = p.alpha * p.fade;
+        if (p.crystal) {
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.rot);
+          ctx.globalAlpha = a * 0.92;
+          ctx.strokeStyle = p.color;
+          ctx.lineWidth = 1.05;
+          const r = p.size * 1.55;
+          ctx.beginPath();
+          for (let k = 0; k < 3; k++) {
+            const ang = k * Math.PI / 3;
+            const cx = Math.cos(ang) * r, cy = Math.sin(ang) * r;
+            ctx.moveTo(-cx, -cy);
+            ctx.lineTo(cx, cy);
+          }
+          ctx.stroke();
+          ctx.restore();
+        } else {
+          ctx.globalAlpha = a * 0.22;
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size * 2.1, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = a;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        continue;
+      }
       if (p.kind === 'dust') {
         p.x += (p.vx + Math.sin(p.sway * 0.7) * 5 - curX * 2) * dt;
         p.y += p.vy * dt;
@@ -428,26 +496,43 @@
     ctx.globalAlpha = 1;
   }
 
-  // Pause background animation while minimized or while the game runs.
+  // Pause background animation while minimized, while Minecraft runs, or when static+idle.
   let last = performance.now();
+  let backdropRaf = 0;
+  function backdropNeedsLoop() {
+    if (document.hidden || phase === 'running') return false;
+    if (!isStaticBg(picked)) return true;
+    if (state.settings.particles !== false) return true;
+    return Math.abs(aimX - curX) > 1e-3 || Math.abs(aimY - curY) > 1e-3;
+  }
+  function wakeBackdrop() {
+    if (backdropRaf || !backdropNeedsLoop()) return;
+    last = performance.now();
+    backdropRaf = requestAnimationFrame(frame);
+  }
   function frame(now) {
+    backdropRaf = 0;
     const dt = Math.min(.05, (now - last) / 1000);
     last = now;
-    if (!document.hidden) {
+    if (!document.hidden && phase !== 'running') {
       clock += dt;
       const k = 1 - Math.exp(-3.2 * dt);
       curX += (aimX - curX) * k;
       curY += (aimY - curY) * k;
-      if (picked === 'custom') {
+      if (isStaticBg(picked)) {
         world.style.transform = `translate(${(-curX * 14).toFixed(2)}px, ${(-curY * 9).toFixed(2)}px) scale(1.03)`;
       } else {
         drawPano();
       }
       if (state.settings.particles !== false) drawParticles(dt);
     }
-    requestAnimationFrame(frame);
+    if (backdropNeedsLoop()) backdropRaf = requestAnimationFrame(frame);
   }
-  requestAnimationFrame(frame);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && backdropRaf) { cancelAnimationFrame(backdropRaf); backdropRaf = 0; }
+    else wakeBackdrop();
+  });
+  wakeBackdrop();
 
   // ------------------------------------------------------------------ pages
 
@@ -478,6 +563,8 @@
     if (page === 'settings') { readMemory(); refreshCleanup(); }
     if (page === 'logs') loadLogs();
     if (page === 'screenshots') loadScreenshots();
+    if (page === 'accounts') syncSkinView();
+    window.skinView?.setActive(page === 'accounts' && phase !== 'running');
     if (focus === 'ram') setTimeout(() => {
       $('#ramBlock').animate([{ background: 'rgb(var(--accent) / .14)' }, { background: 'transparent' }],
         { duration: 1100, easing: 'ease-out', delay: 250 });
@@ -518,7 +605,7 @@
     }
   }
 
-  $('.logo').addEventListener('click', () => show('home'));
+  $('.logo-wrap').addEventListener('click', () => show('home'));
 
   // ------------------------------------------------------------------ status line and toast
 
@@ -1096,12 +1183,10 @@
   }
 
   function appendLogChunk(text) {
-    if (logState.filter.trim()) {
-      renderLogView();
-      return;
-    }
-    const lines = text.split('\n');
-    if (text.endsWith('\n')) lines.pop();
+    const rawLines = text.split('\n');
+    if (text.endsWith('\n')) rawLines.pop();
+    const q = logState.filter.trim().toLowerCase();
+    const lines = q ? rawLines.filter(line => line.toLowerCase().includes(q)) : rawLines;
     if (!lines.length) return;
     const view = $('#logView');
     if (view.querySelector('.log-empty')) {
@@ -1200,7 +1285,7 @@
     }
     appendLogChunk(payload.text);
   });
-  addEventListener('focus', () => { if (state.page === 'logs') loadLogs({ quiet: true }); });
+  addEventListener('focus', () => { if (state.page === 'logs' && !logState.text) loadLogs({ quiet: true }); });
 
   // ------------------------------------------------------------------ Modrinth, CurseForge, resource packs, shaders
 
@@ -1532,8 +1617,13 @@
       const games = (version.gameVersions || []).join(', ');
       row.innerHTML = `<b>${esc(version.number)}</b><span class="pill">${esc(VER_TYPE[version.type] || 'релиз')}</span>${games ? `<span class="pill">${esc(games)}</span>` : ''}<small>${esc([fmtDate(version.date), version.filename].filter(Boolean).join(' · '))}</small>`;
       row.addEventListener('click', () => {
+        const changed = previewState.picked !== version.id;
         previewState.picked = version.id;
         $$('.ver', box).forEach(el => el.classList.toggle('on', el === row));
+        if (changed && button.textContent !== 'Скачиваем') {
+          button.disabled = false;
+          button.textContent = 'Скачать выбранную версию';
+        }
       });
       box.appendChild(row);
     }
@@ -1739,6 +1829,13 @@
     if (!state.accounts.length) accList.innerHTML = '<div class="list-empty">Добавьте аккаунт, под которым будете играть</div>';
   }
 
+  function syncSkinView() {
+    if (!window.skinView) return;
+    const acc = state.accounts.find(a => a.id === state.accountId) || null;
+    const nick = state.nick || 'Steve';
+    window.skinView.show(acc?.skinUrl || '', `assets/skins/${skinOf(nick)}.png`);
+  }
+
   function setCurrent(id, { pop = true } = {}) {
     const hadAccount = !!state.nick;
     const acc = state.accounts.find(a => a.id === id) || null;
@@ -1754,10 +1851,7 @@
     else kind.textContent = `Офлайн · скин «${SKIN_NAMES[skinOf(state.nick || 'Steve')]}»`;
     const skinBtn = $('#skinChange');
     if (skinBtn) skinBtn.hidden = !(acc && (acc.type === 'microsoft' || acc.type === 'ely'));
-    if (window.skinView) {
-      const nick = state.nick || 'Steve';
-      window.skinView.show(acc?.skinUrl || '', `assets/skins/${skinOf(nick)}.png`);
-    }
+    if (state.page === 'accounts') syncSkinView();
     const uuid = acc?.uuid || (state.nick ? uuidString(state.nick) : '');
     $('#uuidShort').textContent = uuid ? uuid.slice(0, 8) + '…' : 'UUID';
     $('#copyUuid').dataset.uuid = uuid;
@@ -2148,6 +2242,7 @@
   const SWITCH_TEXT = {
     bundledJava: on => on ? 'Java возьмём у Mojang' : 'Укажите путь к своей Java 25',
     particles: on => on ? 'Частицы включены' : 'Частицы выключены',
+    festive: on => on ? 'Новогоднее оформление включено' : 'Новогоднее оформление выключено',
     fullscreen: on => on ? 'Игра запустится на весь экран' : 'Игра запустится в окне',
     autoAccent: on => on ? 'Цвет подбирается под фон' : 'Ручной выбор цвета',
     beta: on => on ? 'Будут ставиться пре-релизы лаунчера' : 'Только обычные версии лаунчера',
@@ -2163,7 +2258,8 @@
       if (sw.hasAttribute('aria-checked')) sw.setAttribute('aria-checked', String(on));
     }
     if (key === 'bundledJava') $('#javaPathRow').classList.toggle('shut', on);
-    if (key === 'particles') canvas.classList.toggle('off', !on);
+    if (key === 'particles') { canvas.classList.toggle('off', !on); state.settings.particles = on; wakeBackdrop(); }
+    if (key === 'festive') applyFestive(on);
     if (key === 'packAutoUpdate') {
       state.settings.packAutoUpdate = on;
       if (boot?.pack) showPack(boot.pack);
@@ -2183,11 +2279,11 @@
     else if (key === 'packAutoUpdate') save({ packAutoUpdate: on }, true).then(() => {
       if (on && boot?.pack?.enabled && !boot.pack.remote) return refreshPackStatus();
     }).catch(() => {});
-    else if (key === 'discreteGpu') api.gpu.toggle(on).then(v => { if (v.discreteGpu === on) state.settings = v; }).catch(() => {
+    else if (key === 'discreteGpu') api.gpu.toggle(on).then(v => { if (v.discreteGpu === on) Object.assign(state.settings, v, pending); }).catch(() => {
       setSwitch(key, !on);
       status('settings', 'warn', 'Не получилось изменить настройку видеокарты', 'warn');
     });
-    else if (key === 'analytics') api.analytics.answer(on).then(v => { state.settings = v; }).catch(() => {
+    else if (key === 'analytics') api.analytics.answer(on).then(v => { Object.assign(state.settings, v, pending); }).catch(() => {
       setSwitch(key, !on);
       status('settings', 'warn', 'Не получилось изменить настройку статистики', 'warn');
     });
@@ -2215,7 +2311,7 @@
     input.addEventListener('change', async () => {
       const value = input.value.trim();
       try {
-        state.settings = await call(value);
+        Object.assign(state.settings, await call(value), pending);
         input.value = value;
         if (done) done(value);
       } catch (e) {
@@ -2264,6 +2360,7 @@
     ['Сакура', [244, 168, 190]], ['Вода', [149, 170, 255]], ['Кровь', [221, 127, 129]],
     ['Фиолетовая', [161, 127, 221]], ['Банановая', [221, 218, 127]], ['Малинка', [221, 127, 161]],
     ['Токсичная', [127, 221, 144]], ['Оранжевая', [221, 177, 127]], ['Прикольная', [194, 127, 221]],
+    ['Морозный', [142, 208, 255]],
   ];
   const FONTS = {
     noto: { label: 'Noto Sans', stack: "'Noto Sans', system-ui, sans-serif", title: "'Poppins', 'Noto Sans', sans-serif" },
@@ -2273,17 +2370,6 @@
     constantia: { label: 'Constantia', stack: "Constantia, 'Noto Sans', serif", title: "Constantia, 'Noto Sans', serif" },
   };
   let currentThemeMode = 'dark';
-  function computeSmoke(rgb, isLight = (currentThemeMode === 'light')) {
-    const [h, s, l] = rgbToHsl(...rgb);
-    if (isLight) return [248, 248, 250];
-    else {
-      if (rgb[0] === 244 && rgb[1] === 168 && rgb[2] === 190) return [22, 12, 16];
-      if (s < 0.05) return [17, 17, 19];
-      const targetSat = Math.min(0.32, Math.max(0.18, s * 0.38));
-      const targetLight = 0.068;
-      return hslToRgb(h, targetSat, targetLight);
-    }
-  }
 
   function applyThemeMode(mode, instant) {
     currentThemeMode = mode === 'light' ? 'light' : 'dark';
@@ -2351,9 +2437,25 @@
   }
 
   const BG_ACCENTS = {
+    winter: [142, 208, 255],
     sakura: [244, 168, 190],
     end: [184, 137, 230],
   };
+
+  function effectiveParticles(kind) {
+    if (state.settings?.festive !== false) return 'snow';
+    return kind === 'custom' ? 'petals' : (PANORAMAS[kind]?.particles || 'petals');
+  }
+
+  function applyFestive(on) {
+    state.settings.festive = !!on;
+    win.classList.toggle('festive', !!on);
+    const prefix = $('#greetPrefix'), suffix = $('#greetSuffix');
+    if (prefix) prefix.textContent = on ? 'С наступающим,' : 'Рад видеть,';
+    if (suffix) suffix.textContent = on ? '!' : '';
+    if (picked) setParticles(effectiveParticles(picked));
+    wakeBackdrop();
+  }
 
   let bgAccentSeq = 0;
 
@@ -2372,7 +2474,7 @@
   let accentNow = [244, 168, 190], smokeNow = [22, 12, 16], accentAnim;
   function setAccent(to, instant) {
     const fromAccent = accentNow.slice();
-    const toSmoke = computeSmoke(to);
+    const toSmoke = computeSmoke(to, currentThemeMode === 'light');
     const fromSmoke = smokeNow.slice();
     const start = performance.now();
     cancelAnimationFrame(accentAnim);
@@ -2388,8 +2490,6 @@
     })(start);
   }
   const swatches = $('#swatches');
-  const rgbHex = rgb => '#' + rgb.map(n => Number(n).toString(16).padStart(2, '0')).join('');
-  const hexRgb = hex => [0, 2, 4].map(i => parseInt(String(hex).replace('#', '').slice(i, i + 2), 16));
   function markSwatch(index, instant) {
     $$('.swatch .badge', swatches).forEach(x => x.remove());
     if (swatches.children[index]) swatches.children[index].insertAdjacentHTML('beforeend', `<span class="badge${instant ? '' : ' pop'}">${icon('check')}</span>`);
@@ -2538,35 +2638,40 @@
   // ------------------------------------------------------------------ background
 
   const backgrounds = $('#backgrounds');
-  let customBg = null, picked = null;
 
   function pickBackground(kind, fade, persist = true) {
-    if (kind === 'custom' && !customBg) kind = 'sakura';
-    if (kind !== 'custom' && !PANORAMAS[kind]) kind = 'sakura';
+    if (kind === 'custom' && !customBg) kind = 'winter';
+    if (kind !== 'custom' && !PANORAMAS[kind]) kind = 'winter';
     picked = kind;
 
-    // Overlay custom images; fade the panorama through black when switching it.
-    world.classList.toggle('on', kind === 'custom');
-    if (kind === 'custom') world.style.backgroundImage = `url("${customBg.url}")`;
-    if (kind !== 'custom' && kind !== shownPano) {
+    // Static backdrops (winter / custom) render on .world with parallax; 3x2 panoramas render on WebGL #pano.
+    const staticBg = isStaticBg(kind);
+    world.classList.toggle('on', staticBg);
+    if (staticBg) {
+      const url = kind === 'custom' ? customBg.url : PANORAMAS[kind].image;
+      world.style.backgroundImage = `url("${url}")`;
+    } else if (kind !== shownPano) {
       panoCanvas.getAnimations().forEach(a => a.cancel());
       const swap = () => {
         shownPano = kind;
         panoCanvas.style.opacity = '1';
         panoCanvas.animate([{ opacity: 0 }, { opacity: 1 }], { duration: fade ? 420 : 0, easing: 'ease-out' });
       };
+      const p = getPano();
       const out = panoCanvas.animate([{ opacity: 1 }, { opacity: 0 }], { duration: fade ? 260 : 0, easing: 'ease-in' });
-      Promise.all([out.finished, pano ? pano.load(kind) : Promise.resolve()]).then(() => {
+      Promise.all([out.finished, p ? p.load(kind) : Promise.resolve()]).then(() => {
         if (picked === kind) swap();
       }).catch(() => {});
-    } else if (kind !== 'custom') {
+    } else {
       panoCanvas.getAnimations().forEach(a => a.cancel());
       panoCanvas.style.opacity = '1';
-      if (pano && !fade) {
-        pano.load(shownPano).then(() => panoCanvas.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 600, easing: 'ease-out' }));
+      const p = getPano();
+      if (p && !fade) {
+        p.load(shownPano).then(() => panoCanvas.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 600, easing: 'ease-out' }));
       }
     }
-    setParticles(kind === 'custom' ? 'petals' : PANORAMAS[kind].particles);
+    setParticles(effectiveParticles(kind));
+    wakeBackdrop();
 
     $('#bgName').textContent = kind === 'custom' ? customBg.name : PANORAMAS[kind].label;
     const custom = $('.bg-thumb.custom', backgrounds);
@@ -2591,6 +2696,7 @@
       status(state.page, 'warn', e.message, 'warn');
       return;
     }
+    delete pending.background;
     state.settings.background = 'custom';
     pickBackground('custom', true);
     const img = new Image();
@@ -2629,7 +2735,7 @@
 
   const pings = {};
   function servers() {
-    return state.settings.servers || boot.config.servers || [];
+    return state.settings.servers || boot?.config?.servers || [];
   }
   const pingColor = p => p < 80 ? 'var(--good)' : p < 150 ? 'var(--warn)' : 'var(--bad)';
 
@@ -2718,6 +2824,7 @@
   }
   serverAddOpen.addEventListener('click', () => toggleServerForm(serverForm.inert));
   function addServer() {
+    if (!boot) return;
     const address = $('#serverAddress').value.trim();
     if (!/^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(address)) {
       $('#serverAddress').closest('.well').animate([{ background: 'rgb(221 127 129 / .25)' }, {}], { duration: 700 });
@@ -2744,7 +2851,7 @@
 
   const play = $('#play'), playFill = $('#playFill'), playLabel = $('#playLabel'), playPct = $('#playPct');
   const playIcon = $('#playIcon'), launchLine = $('#launchLine');
-  let phase = 'idle', runTimer = null, runStart = 0, runServer = null, stopArmed = 0, speed = null;
+  let runTimer = null, runStart = 0, runServer = null, stopArmed = 0, speed = null;
 
   function setLine(html, kind = '') {
     launchLine.className = 'launch-line' + (kind ? ' ' + kind : '');
@@ -2767,7 +2874,7 @@
     }
     const lastLaunch = state.settings.lastLaunch;
     if (lastLaunch?.at) setLine(`<span>Последний запуск - ${when(lastLaunch.at)}${lastLaunch.server ? ` · ${esc(lastLaunch.server)}` : ''}</span>`);
-    else setLine(`<span>При первом запуске лаунчер загрузит Minecraft ${esc(boot.config.minecraft)} и нужные файлы</span>`);
+    else setLine(`<span>При первом запуске лаунчер загрузит Minecraft ${esc(boot?.config?.minecraft || '')} и нужные файлы</span>`);
   }
 
   function showIdleAction() {
@@ -2776,12 +2883,14 @@
   }
 
   function launch(server) {
-    if (server && phase !== 'idle') return;
+    if (!boot) return;
+    if (server && (phase !== 'idle' || launching)) return;
     if (phase === 'busy') {
       api.game.cancel();
       playLabel.textContent = 'Отменяем…';
       return;
     }
+    if (launching) return;
     if (phase === 'running') {
       // Require a second press before killing the game to protect unsaved progress.
       if (Date.now() - stopArmed < 3500) {
@@ -2802,11 +2911,15 @@
       return;
     }
     if (state.page !== 'home') show('home');
+    launching = true;
     runServer = server || null;
-    api.game.launch(server ? server.address : undefined).catch(e => toast('warn', e.message, 'warn'));
+    api.game.launch(server ? server.address : undefined)
+      .catch(e => { launching = false; toast('warn', e.message, 'warn'); })
+      .finally(() => { if (phase === 'idle') launching = false; });
   }
 
   function busy() {
+    launching = false;
     phase = 'busy';
     if (cleanupRun) cleanupRun.disabled = true;
     play.classList.remove('running');
@@ -2857,7 +2970,9 @@
   }
 
   function running(s) {
+    launching = false;
     phase = 'running';
+    window.skinView?.setActive(false);
     if (cleanupRun) cleanupRun.disabled = true;
     play.classList.remove('busy');
     play.classList.add('running');
@@ -2881,8 +2996,11 @@
   }
 
   function idle(s) {
+    launching = false;
     const was = phase;
     phase = 'idle';
+    wakeBackdrop();
+    window.skinView?.setActive(state.page === 'accounts');
     clearInterval(runTimer);
     play.classList.remove('busy', 'running');
     playFill.style.width = '0';
@@ -2963,7 +3081,7 @@
       if (!el.open) return;
       el.close();
       try {
-        state.settings = await api.analytics.answer(on);
+        Object.assign(state.settings, await api.analytics.answer(on), pending);
       } catch { state.settings.analytics = on; }
       setSwitch('analytics', on);
       toast(on ? 'send' : 'minus', on ? 'Спасибо! Статистика будет отправляться' : 'Статистика не отправляется', on ? 'good' : '');
@@ -3377,6 +3495,7 @@
 
     setSwitch('bundledJava', boot.settings.javaMode !== 'custom');
     setSwitch('particles', boot.settings.particles !== false);
+    setSwitch('festive', boot.settings.festive !== false);
     setSwitch('fullscreen', !!boot.settings.fullscreen);
     setSwitch('beta', !!boot.settings.beta);
     const packAutoUpdateRow = $('#packAutoUpdateRow');
@@ -3394,7 +3513,7 @@
     else pickTheme(boot.settings.theme || 0, true);
 
     customBg = boot.background;
-    pickBackground(boot.settings.background || 'sakura', false, false);
+    pickBackground(boot.settings.background || 'winter', false, false);
 
     renderNews();
     renderServers();

@@ -31,6 +31,12 @@ function run(cmd, args) {
   if (result.status !== 0) process.exit(result.status || 1);
 }
 
+function tarBin() {
+  return process.platform === 'win32'
+    ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')
+    : 'tar';
+}
+
 function runBuilder(args) {
   run(process.execPath, [builderCli, ...args, '--publish', 'never']);
 }
@@ -43,7 +49,7 @@ async function zipPayload() {
   await fsp.mkdir(path.dirname(payloadZip), { recursive: true });
   await fsp.rm(payloadZip, { force: true });
   // tar on Windows 10+ can write zip; archive the contents, not the folder name
-  run('tar', ['-a', '-cf', payloadZip, '-C', unpacked, '.']);
+  run(tarBin(), ['-a', '-cf', payloadZip, '-C', unpacked, '.']);
   const mb = (fs.statSync(payloadZip).size / 1048576).toFixed(1);
   console.log(`payload.zip · ${mb} МБ`);
 }
@@ -71,7 +77,7 @@ async function zipPortable() {
     console.error('robocopy failed', copy.error || copy.status);
     process.exit(1);
   }
-  run('tar', ['-a', '-cf', outZip, '-C', stage, 'Vanilla++']);
+  run(tarBin(), ['-a', '-cf', outZip, '-C', stage, 'Vanilla++']);
   await fsp.rm(stage, { recursive: true, force: true });
   const mb = (fs.statSync(outZip).size / 1048576).toFixed(1);
   console.log(`portable.zip · ${mb} МБ → ${path.basename(outZip)}`);
@@ -79,6 +85,7 @@ async function zipPortable() {
 
 async function distWindows() {
   await fsp.rm(appOut, { recursive: true, force: true });
+  await fsp.rm(releaseOut, { recursive: true, force: true });
   await fsp.mkdir(releaseOut, { recursive: true });
 
   runBuilder([
@@ -96,6 +103,7 @@ async function distWindows() {
 }
 
 async function distUnix(builderArgs) {
+  await fsp.rm(releaseOut, { recursive: true, force: true });
   await fsp.mkdir(releaseOut, { recursive: true });
   runBuilder([
     ...builderArgs,
@@ -104,6 +112,7 @@ async function distUnix(builderArgs) {
 }
 
 async function distMac() {
+  await fsp.rm(releaseOut, { recursive: true, force: true });
   await fsp.mkdir(releaseOut, { recursive: true });
   // pkg and a second arch in one electron-builder call race on distribution.xml
   for (const arch of ['arm64', 'x64']) {

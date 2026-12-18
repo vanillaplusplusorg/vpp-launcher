@@ -2,7 +2,7 @@
 
 const fsp = require('fs/promises');
 const path = require('path');
-const { cachedJson, exists } = require('./util');
+const { cachedJson, exists, insideRoot } = require('./util');
 
 const RUNTIMES_URL = 'https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json';
 
@@ -27,7 +27,7 @@ function javaExecutable(home) {
 // The same Java the official launcher gives the game: Mojang's own build, file by file
 async function runtimeTasks(root, javaVersion, signal) {
   const component = javaVersion?.component || 'java-runtime-epsilon';
-  const index = await cachedJson(RUNTIMES_URL, path.join(root, 'runtime', 'all.json'), { signal });
+  const index = await cachedJson(RUNTIMES_URL, path.join(root, 'runtime', 'all.json'), { signal, preferCache: true });
   const entry = index[platform()]?.[component]?.[0];
   if (!entry) {
     throw new Error(platform() === 'linux-arm64'
@@ -42,6 +42,7 @@ async function runtimeTasks(root, javaVersion, signal) {
   const links = [];
   for (const [rel, file] of Object.entries(manifest.files)) {
     const target = path.join(home, ...rel.split('/'));
+    if (!insideRoot(home, target)) continue;
     if (file.type === 'link' && typeof file.target === 'string' && file.target) {
       links.push({ file: target, target: file.target });
       continue;

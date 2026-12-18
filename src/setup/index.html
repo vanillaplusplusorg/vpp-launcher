@@ -26,6 +26,26 @@
       <div class="shade deep"></div>
     </div>
 
+    <div class="garland" aria-hidden="true">
+      <svg viewBox="0 0 706 38" preserveAspectRatio="none">
+        <defs>
+          <radialGradient id="sgWarm" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#ffe5a3" stop-opacity=".95"/><stop offset="45%" stop-color="#ffc857" stop-opacity=".32"/><stop offset="100%" stop-color="#ffc857" stop-opacity="0"/></radialGradient>
+          <radialGradient id="sgIce" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#dff6ff" stop-opacity=".95"/><stop offset="45%" stop-color="#8ed8ff" stop-opacity=".32"/><stop offset="100%" stop-color="#8ed8ff" stop-opacity="0"/></radialGradient>
+          <radialGradient id="sgRose" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#ffd2e2" stop-opacity=".95"/><stop offset="45%" stop-color="#ff8fb8" stop-opacity=".32"/><stop offset="100%" stop-color="#ff8fb8" stop-opacity="0"/></radialGradient>
+        </defs>
+        <path class="cord" d="M 0,3 Q 118,21 235,7 Q 353,23 471,7 Q 588,21 706,3" fill="none" stroke-width="1.25"/>
+        <g class="bulb b1" transform="translate(56,11)"><circle r="9" fill="url(#sgWarm)"/><ellipse cy="1.5" rx="2.5" ry="3.4" fill="#ffd982"/></g>
+        <g class="bulb b2" transform="translate(118,14)"><circle r="9" fill="url(#sgIce)"/><ellipse cy="1.5" rx="2.5" ry="3.4" fill="#a8e4ff"/></g>
+        <g class="bulb b3" transform="translate(180,11)"><circle r="9" fill="url(#sgRose)"/><ellipse cy="1.5" rx="2.5" ry="3.4" fill="#ffa3c4"/></g>
+        <g class="bulb b4" transform="translate(290,12)"><circle r="9" fill="url(#sgWarm)"/><ellipse cy="1.5" rx="2.5" ry="3.4" fill="#ffd982"/></g>
+        <g class="bulb b1" transform="translate(353,16)"><circle r="9" fill="url(#sgIce)"/><ellipse cy="1.5" rx="2.5" ry="3.4" fill="#a8e4ff"/></g>
+        <g class="bulb b2" transform="translate(416,12)"><circle r="9" fill="url(#sgRose)"/><ellipse cy="1.5" rx="2.5" ry="3.4" fill="#ffa3c4"/></g>
+        <g class="bulb b3" transform="translate(526,11)"><circle r="9" fill="url(#sgWarm)"/><ellipse cy="1.5" rx="2.5" ry="3.4" fill="#ffd982"/></g>
+        <g class="bulb b4" transform="translate(588,14)"><circle r="9" fill="url(#sgIce)"/><ellipse cy="1.5" rx="2.5" ry="3.4" fill="#a8e4ff"/></g>
+        <g class="bulb b1" transform="translate(650,10)"><circle r="9" fill="url(#sgRose)"/><ellipse cy="1.5" rx="2.5" ry="3.4" fill="#ffa3c4"/></g>
+      </svg>
+    </div>
+
     <div class="titlebar">
       <span class="proto" id="titleVer">Vanilla++</span>
       <div class="controls">
@@ -36,7 +56,10 @@
 
     <main class="panel glass">
       <div class="brand">
-        <div class="logo" id="logo"></div>
+        <div class="logo-wrap">
+          <div class="logo" id="logo"></div>
+          <img class="santa-hat" src="../renderer/assets/santa-hat.svg" alt="" aria-hidden="true">
+        </div>
         <div>
           <div class="caps">Установка</div>
           <h1>Vanilla++</h1>

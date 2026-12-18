@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 112" width="128" height="112" fill="none">
+  <defs>
+    <!-- Soft contact shadow below the fur brim -->
+    <filter id="hatShadow" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="3" stdDeviation="3.2" flood-color="#0b0408" flood-opacity="0.45"/>
+    </filter>
+    <!-- Rich velvet Santa red gradient -->
+    <linearGradient id="redBody" x1="28" y1="16" x2="96" y2="80" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ff4d5a"/>
+      <stop offset="48%" stop-color="#dc2638"/>
+      <stop offset="100%" stop-color="#991122"/>
+    </linearGradient>
+    <!-- Soft inner fold shadow on the drooping tail -->
+    <linearGradient id="redFold" x1="76" y1="22" x2="112" y2="66" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#b81629"/>
+      <stop offset="60%" stop-color="#e32b3e"/>
+      <stop offset="100%" stop-color="#9c1021"/>
+    </linearGradient>
+    <!-- Subtle velvet highlight along left crown -->
+    <linearGradient id="redHi" x1="34" y1="18" x2="62" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <!-- Fluffy white fur brim gradient -->
+    <linearGradient id="furBrim" x1="56" y1="62" x2="56" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="68%" stop-color="#f2f4fa"/>
+      <stop offset="100%" stop-color="#d5dceb"/>
+    </linearGradient>
+    <!-- Fluffy pom-pom radial shading -->
+    <radialGradient id="pomGrad" cx="42%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="70%" stop-color="#eef2f9"/>
+      <stop offset="100%" stop-color="#cad4e6"/>
+    </radialGradient>
+  </defs>
+
+  <g filter="url(#hatShadow)">
+    <!-- Drooping red tail curving smoothly to the right -->
+    <path d="M58 18 C79 11, 102 22, 111 49 C114 58, 108 65, 100 63 C93 61, 90 50, 82 44 C76 39, 68 38, 60 36 Z" fill="url(#redFold)"/>
+
+    <!-- Main hat cone sitting snugly above brim -->
+    <path d="M18 72 C22 40, 39 16, 61 15 C81 14, 92 34, 93 69 C70 64, 42 64, 18 72 Z" fill="url(#redBody)"/>
+
+    <!-- Soft specular velvet sheen on left slope -->
+    <path d="M26 62 C30 39, 44 23, 59 21 C53 31, 45 47, 42 61 Z" fill="url(#redHi)"/>
+
+    <!-- Subtle crease shadow where tail folds over cone -->
+    <path d="M68 23 C78 28, 86 38, 90 50" stroke="#7d0b1a" stroke-opacity="0.38" stroke-width="3.2" stroke-linecap="round"/>
+
+    <!-- Fluffy white pom-pom at the tip -->
+    <g>
+      <circle cx="107" cy="60" r="12.5" fill="url(#pomGrad)"/>
+      <circle cx="101" cy="54" r="6" fill="#ffffff" fill-opacity="0.72"/>
+      <circle cx="113" cy="56" r="5.5" fill="#f7f9fd"/>
+      <circle cx="109" cy="67" r="6" fill="#e5ebf5"/>
+      <circle cx="100" cy="64" r="5.5" fill="#eaf0f8"/>
+    </g>
+
+    <!-- Fluffy scalloped white fur trim along the brim -->
+    <path d="M14 78
+             C10 72, 14 63, 23 64
+             C28 59, 38 59, 44 63
+             C52 58, 63 58, 70 63
+             C78 59, 88 61, 93 66
+             C101 66, 104 74, 99 81
+             C96 86, 89 88, 82 86
+             C74 90, 62 90, 54 86
+             C45 90, 34 89, 27 85
+             C19 87, 14 84, 14 78 Z"
+          fill="url(#furBrim)"/>
+
+    <!-- Subtle soft highlight ridge on top of fur brim -->
+    <path d="M22 69 C39 64, 71 64, 90 71" stroke="#ffffff" stroke-opacity="0.82" stroke-width="2.6" stroke-linecap="round"/>
+  </g>
+</svg>

@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs/promises');
 const path = require('path');
 const os = require('os');
-const { targetDir, gameTargetDir, writeInstallConfig, readInstallGameDir, installTrustedZip } = require('./install');
+const { targetDir, gameTargetDir, checkGameDirSafe, writeInstallConfig, readInstallGameDir, installTrustedZip } = require('./install');
 
 async function fixture(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'vpp-setup-'));
@@ -73,6 +73,16 @@ test('gameTargetDir validates custom game folder and rejects unsafe targets', as
   assert.throws(() => gameTargetDir('C:\\bad\npath', fallback, target), /Некорректный путь/);
   assert.throws(() => gameTargetDir(target, fallback, target), /внутри папки установки/);
   assert.throws(() => gameTargetDir(path.join(target, 'game'), fallback, target), /внутри папки установки/);
+  assert.throws(() => gameTargetDir(root, fallback, target), /внутри папки установки/);
+
+  const foreign = path.join(root, 'Documents');
+  await fs.mkdir(foreign);
+  await fs.writeFile(path.join(foreign, 'taxes.pdf'), 'important');
+  await assert.rejects(() => checkGameDirSafe(foreign), /сторонние файлы/);
+
+  const mcDir = path.join(root, 'ExistingMC');
+  await fs.mkdir(path.join(mcDir, 'mods'), { recursive: true });
+  await checkGameDirSafe(mcDir);
 });
 
 test('install.json persists chosen gameDir and survives reinstall', async t => {

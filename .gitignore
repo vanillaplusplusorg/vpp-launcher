@@ -4,10 +4,9 @@ dist-app/
 dist-build/
 dist-release/
 build/payload.zip
-client/*.jar
 .test-game/
 .test-data*/
 .test-game-run.log
 *.log
 .cursor/
-README.md
+.unslop-anything/

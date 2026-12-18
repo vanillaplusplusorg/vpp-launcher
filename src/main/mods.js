@@ -4,7 +4,7 @@ const fsp = require('fs/promises');
 const { constants } = require('fs');
 const path = require('path');
 const { readModInfo } = require('./zip');
-const { safeName } = require('./packs');
+const { validEntryName } = require('./packs');
 
 const cache = new Map();
 const isBuiltin = id => ['litka', 'fabric-api', 'fabric'].includes(id);
@@ -110,6 +110,8 @@ async function add(root, mc, files, { keepExisting = false } = {}) {
   const dir = modsDir(root);
   await fsp.mkdir(dir, { recursive: true });
   const existing = await list(root, mc);
+  const caseFold = process.platform === 'win32' || process.platform === 'darwin';
+  const sameFilename = (a, b) => (caseFold ? a.toLowerCase() === b.toLowerCase() : a === b);
   const results = [];
   for (const source of files) {
     const name = path.basename(source);
@@ -132,13 +134,14 @@ async function add(root, mc, files, { keepExisting = false } = {}) {
       results.push({ file: name, error: `«${info.name}» уже встроен в лоадер`, builtin: true });
       continue;
     }
-    const same = existing.find(m => m.id === info.id);
+    const matches = existing.filter(m => m.id === info.id);
+    const same = matches.find(m => m.enabled) || matches[0] || null;
     if (keepExisting && same) {
       results.push({ file: same.file, name: same.name, id: info.id, kept: true });
       continue;
     }
     const target = path.join(dir, name);
-    if (path.resolve(source) === path.resolve(target)) {
+    if (sameFilename(path.resolve(source), path.resolve(target))) {
       results.push({ file: name, name: info.name, id: info.id, replaced: false });
       continue;
     }
@@ -148,26 +151,29 @@ async function add(root, mc, files, { keepExisting = false } = {}) {
       await fsp.copyFile(source, staged);
       // Rename replaces the destination only once the new file is complete.
       await fsp.rename(staged, target);
-      if (same && same.file + (same.enabled ? '' : '.disabled') !== name) {
-        await fsp.rm(path.join(dir, same.file + (same.enabled ? '' : '.disabled')), { force: true });
+      for (const prev of matches) {
+        const oldName = prev.file + (prev.enabled ? '' : '.disabled');
+        if (!sameFilename(oldName, name)) {
+          await fsp.rm(path.join(dir, oldName), { force: true });
+        }
       }
-      const index = existing.findIndex(m => m.id === info.id);
-      const next = { ...info, file: name, enabled: true };
-      if (index < 0) existing.push(next);
-      else existing[index] = next;
+      for (let i = existing.length - 1; i >= 0; i--) {
+        if (existing[i].id === info.id) existing.splice(i, 1);
+      }
+      existing.push({ ...info, file: name, enabled: true });
     } finally {
       await fsp.rm(staging, { recursive: true, force: true });
     }
-    results.push({ file: name, name: info.name, id: info.id, replaced: !!same });
+    results.push({ file: name, name: info.name, id: info.id, replaced: matches.length > 0 });
   }
   return results;
 }
 
 async function setEnabled(root, file, on) {
-  if (typeof file !== 'string' || /[\\/:\0]/.test(file) || !/\.jar$/i.test(file)) {
+  const name = validEntryName(file);
+  if (!/\.jar$/i.test(name)) {
     throw new Error('Некорректное имя файла');
   }
-  const name = file;
   const dir = modsDir(root);
   const from = path.join(dir, on ? name + '.disabled' : name);
   const to = path.join(dir, on ? name : name + '.disabled');
@@ -192,7 +198,8 @@ async function moveMod(from, to) {
 
 // Stage removed mods for Undo; emptyTrash handles disposal.
 async function remove(root, file) {
-  const base = safeName(file);
+  const base = validEntryName(file);
+  if (!/\.jar$/i.test(base)) throw new Error('Некорректное имя файла');
   const dir = modsDir(root);
   const trash = trashDir(root);
   await fsp.mkdir(trash, { recursive: true });
@@ -209,7 +216,8 @@ async function remove(root, file) {
 }
 
 async function restore(root, token) {
-  const name = safeName(token);
+  const name = validEntryName(token);
+  if (!/\.jar(?:\.disabled)?$/i.test(name)) throw new Error('Некорректное имя файла');
   await fsp.rename(path.join(trashDir(root), name), path.join(modsDir(root), name));
 }
 

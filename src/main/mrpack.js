@@ -159,12 +159,15 @@ async function applyOverrides(mrpackPath, root, {
         const rel = safeRel(norm.slice(prefix.length));
         const entry = zip.entries.get(name);
         files += 1;
-        total += entry?.uncompressed || 0;
-        if (!entry || entry.uncompressed > maxFile || files > 4000 || total > maxTotal) {
+        if (!entry || entry.uncompressed > maxFile || files > 4000) {
           throw new Error(`Не удалось прочитать файл сборки: ${rel}`);
         }
         const data = await readEntry(zip, name, maxFile);
         if (!data) throw new Error(`Не удалось прочитать файл сборки: ${rel}`);
+        total += data.length;
+        if (data.length > maxFile || total > maxTotal) {
+          throw new Error(`Не удалось прочитать файл сборки: ${rel}`);
+        }
         const dest = path.join(staging, ...rel.split('/'));
         await fsp.mkdir(path.dirname(dest), { recursive: true });
         await fsp.writeFile(dest, data);
@@ -546,12 +549,15 @@ async function installJarZip(root, archive, mc) {
       try { cleanRel = safeRel(norm); } catch { continue; }
       const entry = zip.entries.get(name);
       files += 1;
-      total += entry?.uncompressed || 0;
-      if (!entry || entry.uncompressed > maxFile || files > 4000 || total > maxTotal) {
+      if (!entry || entry.uncompressed > maxFile || files > 4000) {
         throw new Error(`Не удалось прочитать файл сборки: ${norm}`);
       }
       const data = await readEntry(zip, name, maxFile);
       if (!data) throw new Error(`Не удалось прочитать файл сборки: ${norm}`);
+      total += data.length;
+      if (data.length > maxFile || total > maxTotal) {
+        throw new Error(`Не удалось прочитать файл сборки: ${norm}`);
+      }
       const dest = path.join(staging, ...cleanRel.split('/'));
       await fsp.mkdir(path.dirname(dest), { recursive: true });
       await fsp.writeFile(dest, data);

@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { offlineUuid } = require('./system');
+const { validAddress } = require('./ping');
 
 const MARK = 'enc1.';
 
@@ -27,9 +28,11 @@ const DEFAULTS = {
   accent: null,
   autoAccent: false,
   font: 'noto',
-  background: 'sakura',
+  background: 'winter',
   customBackground: null,
   particles: true,
+  festive: true,
+  festiveWinterApplied: false,
   width: 1280,
   height: 720,
   fullscreen: false,
@@ -70,6 +73,12 @@ class Settings {
       for (const [key, value] of Object.entries(seeded)) {
         if (Object.hasOwn(DEFAULTS, key)) this.data[key] = value;
       }
+    }
+    if (fresh) {
+      this.data.festiveWinterApplied = true;
+    } else if (this.data.festive !== false && !this.data.festiveWinterApplied) {
+      if (this.data.background !== 'custom') this.data.background = 'winter';
+      this.data.festiveWinterApplied = true;
     }
     normalizeAccounts(this.data);
     // Keep the pre-migration profile before the first encrypted save.
@@ -121,8 +130,7 @@ class Settings {
     for (const [key, value] of Object.entries(patch || {})) {
       if (!Object.hasOwn(DEFAULTS, key)) continue;
       if (key === 'servers' && value != null && (!Array.isArray(value) || value.some(s =>
-        !s || typeof s !== 'object' || typeof s.address !== 'string'
-        || !/^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(s.address)))) {
+        !s || typeof s !== 'object' || !validAddress(s.address)))) {
         throw new Error('Некорректный список серверов');
       }
       this.data[key] = value;
@@ -136,13 +144,35 @@ class Settings {
     this.timer = setTimeout(() => this.flush(), 250);
   }
 
-  flush() {
+  flush(box = locker()) {
     clearTimeout(this.timer);
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
       const tmp = this.file + '.tmp';
-      const box = this.lockedAccountSecrets ? null : locker();
-      fs.writeFileSync(tmp, writePayload(this.data, box, this.lockedAccountSecrets));
+      let activeBox = box;
+      if (activeBox && this.lockedAccountSecrets) {
+        try {
+          const blob = this.lockedAccountSecrets;
+          if (typeof blob === 'string' && blob.startsWith(MARK)) {
+            const decrypted = activeBox.decryptString(Buffer.from(blob.slice(MARK.length), 'base64'));
+            const prevSecrets = JSON.parse(decrypted);
+            if (Array.isArray(prevSecrets)) {
+              this.data.accounts = (this.data.accounts || []).map(account => {
+                if (account.accessToken || account.refreshToken || account.clientToken) return account;
+                const old = prevSecrets.find(s => s && s.id === account.id);
+                return old ? { ...old, ...account } : account;
+              });
+            }
+          }
+          this.lockedAccountSecrets = undefined;
+        } catch {
+          // Keyring is still unable to unlock the older blob; keep it intact unless new tokens exist.
+          const hasLiveTokens = (this.data.accounts || []).some(a => a.accessToken || a.refreshToken || a.clientToken);
+          if (hasLiveTokens) this.lockedAccountSecrets = undefined;
+          else activeBox = null;
+        }
+      }
+      fs.writeFileSync(tmp, writePayload(this.data, activeBox, this.lockedAccountSecrets));
       fs.renameSync(tmp, this.file);
       return true;
     } catch (e) {

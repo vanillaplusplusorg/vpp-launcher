@@ -3,7 +3,8 @@
 const crypto = require('crypto');
 const fsp = require('fs/promises');
 const path = require('path');
-const { exists, abortableSleep, fetchJson, fetchWithRetry } = require('./util');
+const { exists, abortableSleep, fetchJson } = require('./util');
+const { downloadFile } = require('./download');
 
 // Prism Launcher's public Microsoft app. The old Xbox client id 00000000402b5328 is gone from
 // the Microsoft account directory (AADSTS700016). The player confirms a device code in the browser.
@@ -168,11 +169,12 @@ async function exchangeMicrosoft(msToken, { signal } = {}) {
     // Mojang still returns http://textures… — CSP in the UI only allows https:
     skinUrl: httpsUrl(active?.url),
   };
-  return account.skinUrl ? account : withSkin(account);
+  return account.skinUrl ? account : withSkin(account, { signal });
 }
 
 async function loginMicrosoft({ signal, onCode } = {}) {
   const start = await formPost(MS_DEVICE, { client_id: MS_CLIENT, scope: MS_SCOPE }, { signal });
+  if (signal?.aborted) throw cancelledError();
   onCode?.({
     userCode: start.user_code,
     verificationUri: start.verification_uri || 'https://www.microsoft.com/link',
@@ -204,15 +206,15 @@ async function loginMicrosoft({ signal, onCode } = {}) {
   throw new Error('Время входа истекло - начните ещё раз');
 }
 
-async function refreshMicrosoft(account) {
+async function refreshMicrosoft(account, { signal } = {}) {
   if (!account.refreshToken) throw new Error('Сессия Microsoft истекла - войдите ещё раз');
   const token = await formPost(MS_TOKEN, {
     client_id: MS_CLIENT,
     grant_type: 'refresh_token',
     refresh_token: account.refreshToken,
     scope: MS_SCOPE,
-  });
-  const next = await exchangeMicrosoft(token);
+  }, { signal });
+  const next = await exchangeMicrosoft(token, { signal });
   next.id = account.id;
   if (!next.refreshToken) next.refreshToken = account.refreshToken;
   return next;
@@ -253,13 +255,14 @@ async function loginEly(username, password) {
   return withSkin(elyAccount(data, clientToken));
 }
 
-async function refreshEly(account) {
+async function refreshEly(account, { signal } = {}) {
+  if (!account.accessToken) throw new Error('Сессия Ely.by истекла - войдите ещё раз');
   const data = await jsonPost(`${ELY}/auth/refresh`, {
     accessToken: account.accessToken,
     clientToken: account.clientToken,
     requestUser: false,
     selectedProfile: { id: String(account.uuid || '').replace(/-/g, ''), name: account.name },
-  });
+  }, undefined, { signal });
   return elyAccount(data, account.clientToken, account);
 }
 
@@ -285,8 +288,8 @@ function skinFromTextures(value) {
   }
 }
 
-async function profileSkin(url) {
-  const res = await fetch(url, { signal: withTimeout(null, 10000) });
+async function profileSkin(url, signal) {
+  const res = await fetch(url, { signal: withTimeout(signal, 10000) });
   if (!res.ok) return '';
   const data = await res.json().catch(() => null);
   const prop = (data?.properties || []).find(p => p.name === 'textures');
@@ -294,17 +297,17 @@ async function profileSkin(url) {
 }
 
 // The face the account wears in Minecraft: Mojang's texture for a Microsoft account, Ely.by's for Ely.
-async function resolveSkin(account) {
+async function resolveSkin(account, { signal } = {}) {
   if (!account || account.type === 'offline' || !account.type) return '';
   const id = String(account.uuid || '').replace(/-/g, '');
   if (account.type === 'microsoft') {
     if (account.skinUrl) return httpsUrl(account.skinUrl);
-    if (id) return profileSkin(`https://sessionserver.mojang.com/session/minecraft/profile/${id}`);
+    if (id) return profileSkin(`https://sessionserver.mojang.com/session/minecraft/profile/${id}`, signal);
     return '';
   }
   if (account.type === 'ely') {
     if (id) {
-      const url = await profileSkin(`https://authserver.ely.by/session/minecraft/profile/${id}`);
+      const url = await profileSkin(`https://authserver.ely.by/session/minecraft/profile/${id}`, signal);
       if (url) return url;
     }
     if (account.name) return `https://skinsystem.ely.by/skins/${encodeURIComponent(account.name)}.png`;
@@ -312,16 +315,17 @@ async function resolveSkin(account) {
   return '';
 }
 
-async function withSkin(account) {
+async function withSkin(account, { signal } = {}) {
   if (!account || (account.type !== 'microsoft' && account.type !== 'ely')) return account;
   if (account.skinUrl) {
     const skinUrl = httpsUrl(account.skinUrl);
     return skinUrl === account.skinUrl ? account : { ...account, skinUrl };
   }
   try {
-    const skinUrl = await resolveSkin(account);
+    const skinUrl = await resolveSkin(account, { signal });
     return skinUrl ? { ...account, skinUrl: httpsUrl(skinUrl) } : account;
-  } catch {
+  } catch (e) {
+    if (signal?.aborted) throw cancelledError();
     return account;
   }
 }
@@ -412,15 +416,15 @@ async function uploadSkin(account, file, { onRefresh, inspect = inspectSkin } = 
   }
 }
 
-async function freshen(account) {
+async function freshen(account, { signal } = {}) {
   if (!account || account.type === 'offline' || !account.type) return account;
   let next = account;
   const fresh = account.expiresAt && account.expiresAt > Date.now() + 120000;
   if (!fresh) {
-    if (account.type === 'ely') next = await refreshEly(account);
-    else if (account.type === 'microsoft') next = await refreshMicrosoft(account);
+    if (account.type === 'ely') next = await refreshEly(account, { signal });
+    else if (account.type === 'microsoft') next = await refreshMicrosoft(account, { signal });
   }
-  next = await withSkin(next);
+  next = await withSkin(next, { signal });
   if (!next.skinUrl && account.skinUrl) return { ...next, skinUrl: account.skinUrl };
   return next;
 }
@@ -437,16 +441,13 @@ async function ensureAuthlib(root, signal) {
   if (!url || !/^[0-9a-f]{64}$/.test(sha) || !authlibUrl(url)) {
     throw new Error('Не нашёл authlib-injector для входа Ely.by');
   }
-  const res = await fetchWithRetry(url, { signal });
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (crypto.createHash('sha256').update(buf).digest('hex') !== sha) {
-    throw new Error('authlib-injector скачался с ошибкой - запустите ещё раз');
+  try {
+    await downloadFile(url, file, { sha256: sha, signal, attempts: 3 });
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    throw new Error('authlib-injector скачался с ошибкой - запустите ещё раз', { cause: e });
   }
-  await fsp.mkdir(path.dirname(file), { recursive: true });
-  const tmp = file + '.tmp';
-  await fsp.writeFile(tmp, buf);
-  await fsp.rename(tmp, file);
   return file;
 }
 
-module.exports = { loginEly, loginMicrosoft, freshen, ensureAuthlib, withSkin, uploadSkin, authlibUrl };
+module.exports = { loginEly, loginMicrosoft, freshen, ensureAuthlib, withSkin, uploadSkin, authlibUrl, httpsUrl };

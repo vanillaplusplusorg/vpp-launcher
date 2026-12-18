@@ -92,7 +92,19 @@
     return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((bl + m) * 255)];
   }
 
-  const colors = { rgbToHsl, hslToRgb, rgbToHsv, hsvToRgb, accentText, petalShade, buttonText };
+  function computeSmoke(rgb, isLight) {
+    if (isLight) return [248, 248, 250];
+    if (rgb[0] === 244 && rgb[1] === 168 && rgb[2] === 190) return [22, 12, 16];
+    const [h, s] = rgbToHsl(...rgb);
+    if (s < 0.05) return [17, 17, 19];
+    const targetSat = Math.min(0.32, Math.max(0.18, s * 0.38));
+    return hslToRgb(h, targetSat, 0.068);
+  }
+
+  const rgbHex = rgb => '#' + rgb.map(n => Number(n).toString(16).padStart(2, '0')).join('');
+  const hexRgb = hex => [0, 2, 4].map(i => parseInt(String(hex).replace('#', '').slice(i, i + 2), 16));
+
+  const colors = { rgbToHsl, hslToRgb, rgbToHsv, hsvToRgb, accentText, petalShade, buttonText, computeSmoke, rgbHex, hexRgb };
   if (typeof module !== 'undefined' && module.exports) module.exports = colors;
   else window.launcherColors = colors;
 })();

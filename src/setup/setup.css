@@ -1,6 +1,6 @@
 :root {
-  --accent: 244 168 190;
-  --smoke: 22 12 16;
+  --accent: 222 54 72;
+  --smoke: 28 10 13;
   --glass-a: .82;
   --bright: rgb(255 255 255 / .92);
   --on: rgb(255 255 255 / .84);
@@ -98,15 +98,36 @@ input { border: 0; outline: 0; background: transparent; width: 100%; }
   to { opacity: 1; transform: none; }
 }
 
-.brand { display: flex; gap: 14px; align-items: center; }
+.brand { display: flex; gap: 19px; align-items: center; }
+.logo-wrap { position: relative; width: 52px; height: 52px; flex: none; }
 .logo {
-  width: 52px; height: 52px; flex: none;
-  background: url(../renderer/assets/logo.png) center / contain no-repeat, rgb(var(--accent));
+  width: 100%; height: 100%;
+  background: url(../renderer/assets/logo.png) center / contain no-repeat, #fff;
   background-blend-mode: multiply;
   -webkit-mask: url(../renderer/assets/logo.png) center / contain no-repeat;
           mask: url(../renderer/assets/logo.png) center / contain no-repeat;
-  filter: brightness(1.15) drop-shadow(0 0 12px rgb(var(--accent) / .4));
+  filter: drop-shadow(0 0 12px rgb(255 255 255 / .35));
 }
+.santa-hat {
+  position: absolute;
+  width: 37px; height: 32px;
+  top: -12px; right: -12px;
+  transform: rotate(22deg);
+  pointer-events: none;
+}
+.garland {
+  position: absolute; left: 126px; right: 88px; top: 0; height: 38px;
+  z-index: 4; pointer-events: none;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+          mask-image: linear-gradient(90deg, transparent, #000 28px, #000 calc(100% - 28px), transparent);
+}
+.garland svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.garland .cord { stroke: rgb(255 255 255 / .24); }
+.garland .bulb { animation: twinkle 3.6s ease-in-out infinite; }
+.garland .bulb.b2 { animation-delay: -0.9s; animation-duration: 4.1s; }
+.garland .bulb.b3 { animation-delay: -1.8s; animation-duration: 3.3s; }
+.garland .bulb.b4 { animation-delay: -2.7s; animation-duration: 4.5s; }
+@keyframes twinkle { 0%, 100% { opacity: 1; } 50% { opacity: .52; } }
 .caps {
   font-size: 10.5px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase;
   color: var(--accent-text);
@@ -146,13 +167,13 @@ h1 {
 .check input:checked::after {
   content: '';
   width: 8px; height: 5px;
-  border: 2px solid #1a0f14;
+  border: 2px solid #fff;
   border-top: 0; border-right: 0;
   transform: translateY(-1px) rotate(-45deg);
 }
 
+[hidden] { display: none !important; }
 .progress { display: flex; flex-direction: column; gap: 8px; }
-.progress[hidden] { display: none !important; }
 .bar {
   height: 6px; border-radius: 99px;
   background: rgb(255 255 255 / .07);
@@ -161,8 +182,18 @@ h1 {
 .fill {
   height: 100%; width: 0%;
   border-radius: inherit;
-  background: linear-gradient(90deg, rgb(var(--accent)), color-mix(in srgb, rgb(var(--accent)) 55%, white));
+  background: repeating-linear-gradient(
+    -52deg,
+    rgb(225 46 66 / .92) 0 8px,
+    rgb(255 250 250 / .96) 8px 16px
+  );
+  background-size: 22px 22px;
+  animation: candySlide .9s linear infinite;
   transition: width .35s var(--ease);
+}
+@keyframes candySlide {
+  from { background-position: 0 0; }
+  to   { background-position: 22px 0; }
 }
 .prog-text { font-size: 12px; color: var(--dim); }
 
@@ -180,12 +211,20 @@ h1 {
 .btn.wash { background: rgb(255 255 255 / .07); color: var(--on); }
 .btn.wash:hover { background: var(--wash-hover); color: var(--bright); }
 .btn.primary {
-  background: rgb(var(--accent));
-  color: #1a0f14;
-  box-shadow: 0 8px 24px rgb(var(--accent) / .28);
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / .12), rgb(16 7 11 / .16) 55%, rgb(12 5 8 / .30)),
+    repeating-linear-gradient(
+      -45deg,
+      #b6203b 0 10px,
+      #da5e73 10px 20px
+    );
+  background-size: 100% 100%, 28px 28px;
+  color: #fff;
+  text-shadow: 0 1px 2px rgb(0 0 0 / .45);
+  box-shadow: inset 0 0 0 1px rgb(255 220 228 / .24), 0 8px 24px rgb(214 48 76 / .32);
 }
-.btn.primary:hover { filter: brightness(1.05); }
-.btn.primary .ic { color: #1a0f14; }
+.btn.primary:hover { filter: brightness(1.06); }
+.btn.primary .ic { color: #fff; }
 
 .err {
   min-height: 16px;
